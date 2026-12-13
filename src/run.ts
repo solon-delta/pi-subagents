@@ -91,8 +91,15 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  * The child is started with "--no-skills", so it sees no skill of the host
  * catalogue. The skills of the agent file reach it in the system prompt.
  *
- * The child also gets no ambient extension, so every extension file of a
- * granted tool is named here. A built-in tool needs no file.
+ * The child loads the extensions of the host, so the behavior the user chose
+ * reaches it. The extension file of every granted tool is still named here,
+ * because a tool may come from a file that discovery does not reach. pi reads
+ * one file once, so a file from both ways loads once. A built-in tool needs no
+ * file.
+ *
+ * The tool list stays the only gate: `--tools` is an allowlist over built-in
+ * tools, extension tools and SDK tools, so an extension that the child loads
+ * gives it no tool that the list leaves out.
  */
 function childArguments(
   agent: AgentDefinition,
@@ -103,7 +110,6 @@ function childArguments(
     "--mode",
     "json",
     "--print",
-    "--no-extensions",
     "--no-skills",
     "--no-context-files",
   ];
