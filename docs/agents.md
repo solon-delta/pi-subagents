@@ -32,10 +32,13 @@ You explore a codebase and answer one question about it.
 A file without a `tools` key fails the launch. `replace` uses the body as the
 whole system prompt. `append` keeps the pi base prompt and adds the body.
 
-A child is started without the extensions, the skills and the context files of
-the host, so `AGENTS.md` and the other context files of your project do not
-reach it. Its whole instruction is the body of the agent file and the skills the
-file names.
+A child is started without the skills and the context files of the host, so
+`AGENTS.md` and the other context files of your project do not reach it. Its
+whole instruction is the body of the agent file and the skills the file names.
+
+A child does load the extensions of the host, so an extension that changes how
+an agent works changes the child too. Its tools stay bound by the `tools` key,
+because `--tools` is an allowlist over every tool source.
 
 ## Where agent files live
 
@@ -99,8 +102,10 @@ works: a pi built-in such as `read` or `bash`, a tool of this package such as
 
 Every launch reads the live tool list of the session and looks the named tools
 up in it. A built-in tool needs nothing more, because the child is the same pi
-binary. A tool of an extension travels as the file that the list names, because
-a child gets no ambient extensions. Two names from the same file load it once.
+binary. A tool of an extension travels as the file that the list names, so the
+tool reaches the child even when extension discovery does not find that file.
+Two names from the same file load it once, and a file that discovery also finds
+loads once.
 
 A name that no tool of your session carries fails the launch with an error that
 names the tool and the agent, so a typo never gives you a weaker agent in
