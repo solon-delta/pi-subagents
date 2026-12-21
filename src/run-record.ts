@@ -33,7 +33,11 @@ export type RunStatus = Static<typeof RunStatusSchema>;
 const RunRecordSchema = Type.Object({
   id: Type.String(),
   agent: Type.String(),
-  /** The model of the agent file, or null when the agent file names none. */
+  /**
+   * The model the child runs, after the dispatcher resolved the agent file
+   * model against the models of the session. Null when the session had no
+   * active model either, so the child took the pi default.
+   */
   model: Type.Union([Type.String(), Type.Null()]),
   /** Nesting depth of the child. A run of the user session has depth one. */
   depth: Type.Number(),

@@ -25,7 +25,7 @@ You explore a codebase and answer one question about it.
 | `description`      | no       | One sentence about the agent. The prompt block shows it     |
 | `tools`            | yes      | Tool names the child may call. An empty list gives no tool  |
 | `skills`           | no       | Skill names the child receives. Absent names no skill       |
-| `model`            | no       | Model of the child. See `defaultModel` in the settings      |
+| `model`            | no       | Model of the child. A full `provider/id` reference          |
 | `maxDepth`         | no       | Depth limit below this agent. A whole number of one or more |
 | `systemPromptMode` | no       | `replace` by default, or `append`                           |
 
@@ -35,6 +35,20 @@ whole system prompt. `append` keeps the pi base prompt and adds the body.
 A child is started without the skills and the context files of the host, so
 `AGENTS.md` and the other context files of your project do not reach it. Its
 whole instruction is the body of the agent file and the skills the file names.
+
+## The model of a child
+
+A file without a `model` key starts the child on the model of your session. The
+model is read at the moment of the launch, so a run after a model switch uses
+the model you switched to.
+
+A `model` key takes a full `provider/id` reference, such as
+`anthropic/claude-sonnet-5`. A bare model id works when exactly one available
+model carries it, and the child then runs the full reference of that model. Any
+other value, including a partial name and a model without working auth, falls
+back to the model of your session. The tool result then names both the model the
+file asked for and the model the run uses, so a wrong reference never fails the
+start of a child. `run.json` records the model the child ran.
 
 A child does load the extensions of the host, so an extension that changes how
 an agent works changes the child too. Its tools stay bound by the `tools` key,

@@ -12,6 +12,7 @@ import { createRun, type Run, type RunOutcome } from "../../src/run.ts";
 
 interface AgentLaunch {
   agent: AgentDefinition;
+  model: string | undefined;
   nesting: ChildNesting;
   skillsBlock: string;
 }
@@ -31,6 +32,9 @@ const SESSION_TOOLS: ToolSource[] = [
 function rootLaunch(agent: AgentDefinition): AgentLaunch {
   return {
     agent,
+    // The dispatcher resolves the model against the session. These tests drive
+    // the run alone, so the agent file value reaches the child as it stands.
+    model: agent.model,
     nesting: childNesting({ depth: 0, limit: 3 }, agent, SESSION_TOOLS),
     skillsBlock: "",
   };

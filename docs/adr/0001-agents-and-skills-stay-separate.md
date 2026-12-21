@@ -20,7 +20,7 @@ around those eight lines differs.
   `skills.ts` has no such case.
 - The name. An agent names itself in its frontmatter. A skill takes its name
   from the library.
-- The lookup. `agentCatalogue.get` takes one name and merges the default model.
+- The lookup. `agentCatalogue.get` takes one name and throws the stored error.
   `skillCatalogue.promptBlock` takes a list, names the calling agent in its
   error, and formats a prompt block.
 

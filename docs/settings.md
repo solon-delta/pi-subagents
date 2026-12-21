@@ -14,7 +14,6 @@ trust the project, so a repository cannot raise a limit without your consent.
   "maxDepth": 3,
   "maxConcurrency": 4,
   "timeoutMinutes": 30,
-  "defaultModel": "anthropic/claude-sonnet-5",
   "agentDirs": ["/home/user/work/agents"]
 }
 ```
@@ -31,8 +30,10 @@ on the first call of the `subagent` tool.
 | `maxDepth`       | `3`            | How deep a chain of subagents may go                |
 | `maxConcurrency` | `4`            | How many children work at the same time             |
 | `timeoutMinutes` | `30`           | Wall clock limit of one run. Zero means no limit    |
-| `defaultModel`   | the pi default | Model of an agent file without a `model` key        |
 | `agentDirs`      | `[]`           | More agent roots. A leading `~` is the home         |
+
+An agent file without a `model` key runs the model of your session. See
+[agents](agents.md).
 
 An `agentDirs` root is searched after the user root and before the bundled root.
 An agent file may lower `maxDepth` for the tree below it. See

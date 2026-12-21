@@ -31,7 +31,6 @@ test("the defaults are depth three, concurrency four and thirty minutes", () => 
   assert.equal(DEFAULTS.maxDepth, 3);
   assert.equal(DEFAULTS.maxConcurrency, 4);
   assert.equal(DEFAULTS.timeoutMinutes, 30);
-  assert.equal(DEFAULTS.defaultModel, undefined);
   assert.deepEqual(DEFAULTS.agentDirs, []);
 });
 
@@ -48,7 +47,6 @@ test("a valid file gives its values", () => {
       maxDepth: 5,
       maxConcurrency: 1,
       timeoutMinutes: 10,
-      defaultModel: "anthropic/claude-haiku-4-5",
       agentDirs: ["/extra/agents"],
     }),
   );
@@ -59,9 +57,17 @@ test("a valid file gives its values", () => {
     maxDepth: 5,
     maxConcurrency: 1,
     timeoutMinutes: 10,
-    defaultModel: "anthropic/claude-haiku-4-5",
     agentDirs: ["/extra/agents"],
   });
+  assert.equal(loaded.warning, undefined);
+});
+
+test("a file that still holds defaultModel loads without a warning", () => {
+  const file = settingsWith(JSON.stringify({ defaultModel: "anthropic/claude-haiku-4-5" }));
+
+  const loaded = loadSettings([file]);
+
+  assert.deepEqual(loaded.settings, DEFAULTS);
   assert.equal(loaded.warning, undefined);
 });
 

@@ -51,6 +51,11 @@ const DESCRIPTION = [
   "Do not poll for the result. The answer arrives on its own as a new turn.",
 ].join(" ");
 
+/** The reference that pi accepts as an exact model name. */
+function modelRef(model: { provider: string; id: string }): string {
+  return `${model.provider}/${model.id}`;
+}
+
 /** The directory that holds one subdirectory per run of this session. */
 function runsDir(ctx: ExtensionContext): string {
   return join(ctx.sessionManager.getSessionDir(), "subagents", ctx.sessionManager.getSessionId());
@@ -82,6 +87,10 @@ export default function (pi: ExtensionAPI) {
       // granted. A tool of pi itself carries an angle bracket path here.
       tools: () =>
         pi.getAllTools().map((tool) => ({ name: tool.name, path: tool.sourceInfo.path })),
+      // The model of the session now. The user can switch it between two
+      // turns, so both values are read again for every launch.
+      activeModel: () => (current.model === undefined ? undefined : modelRef(current.model)),
+      availableModels: () => current.modelRegistry.getAvailable().map(modelRef),
       env: process.env,
       notify: (message, level) => current.ui.notify(message, level),
       showStatus: (line) => {
