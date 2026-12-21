@@ -34,6 +34,10 @@ const SESSION_TOOLS: ToolSource[] = [
   { name: "subagent_stop", path: self },
 ];
 
+/** The model the fake session runs, and every model it could run. */
+const ACTIVE_MODEL = "anthropic/claude-sonnet-5";
+const AVAILABLE_MODELS = [ACTIVE_MODEL, "openai/gpt-5"];
+
 interface Notice {
   message: string;
   level: string;
@@ -53,6 +57,8 @@ interface Fake {
   cwd: string;
   /** The live tool list of the fake session. A test narrows it. */
   tools: ToolSource[];
+  /** The active model of the fake session. A test switches it. */
+  activeModel: string | undefined;
 }
 
 /**
@@ -71,6 +77,7 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
   let runsDir = mkdtempSync(join(tmpdir(), "dispatch-runs-"));
   let cwd = mkdtempSync(join(tmpdir(), "dispatch-cwd-"));
   let tools = SESSION_TOOLS;
+  let activeModel: string | undefined = ACTIVE_MODEL;
 
   const host: Host = {
     cwd: () => cwd,
@@ -79,6 +86,8 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
     projectTrusted: true,
     runsDir: () => runsDir,
     tools: () => tools,
+    activeModel: () => activeModel,
+    availableModels: () => AVAILABLE_MODELS,
     env: { ...process.env, PI_SUBAGENTS_PI_BIN: fakePi, ...extraEnv },
     notify: (message, level) => notices.push({ message, level }),
     sendResult: (message, record) => {
@@ -111,6 +120,12 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
     },
     set tools(next: ToolSource[]) {
       tools = next;
+    },
+    get activeModel() {
+      return activeModel;
+    },
+    set activeModel(next: string | undefined) {
+      activeModel = next;
     },
   };
 }
@@ -249,6 +264,40 @@ test("a narrow tool list narrows the launch, records the removal and does not fa
   const record = JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8"));
   assert.deepEqual(record.removedTools, ["grep", "find"]);
   assert.equal(record.depth, 2);
+});
+
+test("an agent file without a model key runs the active model", () => {
+  const fake = fakeHost("{}");
+
+  const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
+
+  assert.equal(JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8")).model, ACTIVE_MODEL);
+});
+
+test("a later launch reads the active model again", () => {
+  const fake = fakeHost("{}");
+  const dispatcher = createDispatcher(fake.host);
+
+  dispatcher.dispatch("explorer", "Find the entry point");
+  // The user switched the model between the two turns.
+  fake.activeModel = "openai/gpt-5";
+  const second = dispatcher.dispatch("explorer", "Find the tests");
+
+  assert.equal(
+    JSON.parse(readFileSync(join(second.dir, "run.json"), "utf8")).model,
+    "openai/gpt-5",
+  );
+});
+
+test("an unavailable agent file model falls back and the tool result names both", () => {
+  const fake = fakeHost("{}");
+  writeProjectAgent(fake.cwd, "picky", "description: d\ntools: [read]\nmodel: openai/gpt-4");
+
+  const launch = createDispatcher(fake.host).dispatch("picky", "Find the entry point");
+
+  assert.match(launch.text, /openai\/gpt-4/);
+  assert.match(launch.text, new RegExp(ACTIVE_MODEL.replace("/", "\\/")));
+  assert.equal(JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8")).model, ACTIVE_MODEL);
 });
 
 /** A project skill of that name, under the project skill root of `cwd`. */

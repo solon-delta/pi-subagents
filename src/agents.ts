@@ -79,9 +79,8 @@ export interface AgentCatalogue {
 }
 
 /**
- * Read every root once. The settings give the extra roots and the model of an
- * agent file that names none. An agent file that you write after this call is
- * invisible until the next session.
+ * Read every root once. The settings give the extra roots. An agent file that
+ * you write after this call is invisible until the next session.
  */
 export function agentCatalogue(settings: Settings, cwd: string, home: string): AgentCatalogue {
   const agents = discoverAgentFiles(agentRoots(cwd, home, settings.agentDirs));
@@ -95,7 +94,7 @@ export function agentCatalogue(settings: Settings, cwd: string, home: string): A
       }
       const found = agent.parsed;
       if (found instanceof Error) throw found;
-      return { ...found, model: found.model ?? settings.defaultModel };
+      return found;
     },
 
     entries() {

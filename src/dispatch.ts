@@ -33,6 +33,17 @@ export interface Host {
    * every launch, because an extension may register a tool at any time.
    */
   tools(): ToolSource[];
+  /**
+   * The active model of this session as `provider/id`, or undefined when the
+   * session has none. It is read on every launch, because the user can switch
+   * the model between two turns.
+   */
+  activeModel(): string | undefined;
+  /**
+   * Every model with working auth, as `provider/id`. It is read on every
+   * launch, with the active model.
+   */
+  availableModels(): string[];
   env: NodeJS.ProcessEnv;
   notify(message: string, level: "error" | "warning"): void;
   /** Carry a finished run back into the parent conversation. */
@@ -132,6 +143,44 @@ function agentsBlock(catalogue: AgentCatalogue, parent: Nesting, tools: ToolSour
   ].join("\n");
 }
 
+/** The model one child runs, and the sentence that reports a fallback. */
+export interface ChosenModel {
+  /** The reference for `--model`, or undefined for the pi default. */
+  model: string | undefined;
+  /** A sentence for the tool result, or the empty text when nothing changed. */
+  note: string;
+}
+
+/**
+ * The model of one child. An agent file that names none runs the active model.
+ * A name matches an available model as an exact `provider/id`, or as a bare id
+ * that exactly one available model carries, and the child then runs the
+ * canonical reference of the match. Every other name matches nothing, so the
+ * child runs the active model and the tool result says so.
+ *
+ * pi also accepts a partial name through a fuzzy matcher, but that matcher
+ * needs the session `ModelRuntime`, which an extension cannot reach. An
+ * unavailable model would fail the start of the child, and that failed start is
+ * the thing this rule prevents.
+ */
+export function effectiveModel(
+  asked: string | undefined,
+  active: string | undefined,
+  available: string[],
+): ChosenModel {
+  if (asked === undefined) return { model: active, note: "" };
+  if (available.includes(asked)) return { model: asked, note: "" };
+
+  const matches = available.filter((ref) => ref.slice(ref.indexOf("/") + 1) === asked);
+  if (matches.length === 1) return { model: matches[0], note: "" };
+
+  const uses = active === undefined ? "the default model of pi" : active;
+  return {
+    model: active,
+    note: ` The agent file asks for the model "${asked}", which is not available here, so the run uses ${uses}.`,
+  };
+}
+
 /**
  * One dispatcher per session. It reads the settings once, because the caller
  * builds it on the first turn, when the project trust decision is settled.
@@ -186,8 +235,12 @@ export function createDispatcher(host: Host): Dispatcher {
       // A skill name that no root carries fails the launch here too, while
       // nothing is on disk yet.
       const skillsBlock = skills.promptBlock(agent.skills, agent.name);
+      // The active model and the available models are both read now, because
+      // the user can switch the model between two turns.
+      const chosen = effectiveModel(agent.model, host.activeModel(), host.availableModels());
       const run = createRun({
         agent,
+        model: chosen.model,
         nesting,
         skillsBlock,
         task,
@@ -232,7 +285,7 @@ export function createDispatcher(host: Host): Dispatcher {
         id: run.id,
         dir: run.dir,
         status: run.status,
-        text: `${head}${narrowed} Do not poll for the result.`,
+        text: `${head}${narrowed}${chosen.note} Do not poll for the result.`,
       };
     },
 

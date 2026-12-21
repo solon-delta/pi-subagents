@@ -38,15 +38,15 @@ function tree(root: string, ...files: string[]): string {
 /** A directory that does not exist, for a test that wants no agents from it. */
 const NOWHERE = join(tmpdir(), "no-such-tree");
 
-function settings(defaultModel: string | undefined, agentDirs: string[] = []): Settings {
-  return { ...DEFAULTS, defaultModel, agentDirs };
+function settings(agentDirs: string[] = []): Settings {
+  return { ...DEFAULTS, agentDirs };
 }
 
 test("the project root shadows the user root", () => {
   const project = tree(PROJECT_ROOT, "reviewer");
   const home = tree(USER_ROOT, "reviewer", "scout");
 
-  const catalogue = agentCatalogue(settings(undefined), project, home);
+  const catalogue = agentCatalogue(settings(), project, home);
 
   assert.equal(catalogue.get("reviewer").file, join(project, PROJECT_ROOT, "reviewer.md"));
   assert.equal(catalogue.get("scout").file, join(home, USER_ROOT, "scout.md"));
@@ -55,18 +55,18 @@ test("the project root shadows the user root", () => {
 test("the extra agent directories are searched after the user root", () => {
   const home = tree(USER_ROOT, "scout");
   const extra = agentDir("scout", "surveyor");
-  const catalogue = agentCatalogue(settings(undefined, [extra]), NOWHERE, home);
+  const catalogue = agentCatalogue(settings([extra]), NOWHERE, home);
 
   assert.equal(catalogue.get("scout").file, join(home, USER_ROOT, "scout.md"));
   assert.equal(catalogue.get("surveyor").file, join(extra, "surveyor.md"));
 });
 
-test("an agent without a model key takes the default model", () => {
+test("an agent without a model key names no model", () => {
   const home = tree(USER_ROOT, "scout");
 
-  const agent = agentCatalogue(settings("anthropic/claude-haiku-4-5"), NOWHERE, home).get("scout");
+  const agent = agentCatalogue(settings(), NOWHERE, home).get("scout");
 
-  assert.equal(agent.model, "anthropic/claude-haiku-4-5");
+  assert.equal(agent.model, undefined);
 });
 
 test("an agent with a model key keeps it", () => {
@@ -76,7 +76,7 @@ test("an agent with a model key keeps it", () => {
     "---\ndescription: d\ntools: [read]\nmodel: openai/gpt-5\n---\nBody.\n",
   );
 
-  const agent = agentCatalogue(settings("anthropic/claude-haiku-4-5"), NOWHERE, home).get("scout");
+  const agent = agentCatalogue(settings(), NOWHERE, home).get("scout");
 
   assert.equal(agent.model, "openai/gpt-5");
 });
@@ -97,11 +97,7 @@ test("a missing root is skipped", () => {
 });
 
 test("an unknown agent name fails with the available names", () => {
-  const catalogue = agentCatalogue(
-    settings(undefined, [agentDir("reviewer", "scout")]),
-    NOWHERE,
-    NOWHERE,
-  );
+  const catalogue = agentCatalogue(settings([agentDir("reviewer", "scout")]), NOWHERE, NOWHERE);
 
   assert.throws(() => catalogue.get("typo"), /typo.*reviewer, scout/s);
 });
@@ -117,7 +113,7 @@ test("the frontmatter name selects the agent, not the file stem", () => {
 
   assert.deepEqual([...agents.keys()], ["strict-reviewer"]);
   assert.equal(
-    agentCatalogue(settings(undefined, [root]), NOWHERE, NOWHERE).get("strict-reviewer").name,
+    agentCatalogue(settings([root]), NOWHERE, NOWHERE).get("strict-reviewer").name,
     "strict-reviewer",
   );
 });
@@ -131,13 +127,13 @@ test("an unusable file is listed under its stem and fails on launch", () => {
   assert.deepEqual([...agents.keys()], ["broken"]);
   assert.ok(agents.get("broken")?.parsed instanceof Error);
   assert.throws(
-    () => agentCatalogue(settings(undefined, [root]), NOWHERE, NOWHERE).get("broken"),
+    () => agentCatalogue(settings([root]), NOWHERE, NOWHERE).get("broken"),
     /tools.*broken\.md/s,
   );
 });
 
 test("the bundled root ships a usable agent", () => {
-  const agent = agentCatalogue(settings(undefined), NOWHERE, NOWHERE).get("explorer");
+  const agent = agentCatalogue(settings(), NOWHERE, NOWHERE).get("explorer");
 
   assert.equal(agent.name, "explorer");
   assert.ok(agent.tools.includes("read"));
@@ -145,7 +141,7 @@ test("the bundled root ships a usable agent", () => {
 });
 
 test("a known agent name is parsed from its file", () => {
-  const catalogue = agentCatalogue(settings(undefined, [agentDir("scout")]), NOWHERE, NOWHERE);
+  const catalogue = agentCatalogue(settings([agentDir("scout")]), NOWHERE, NOWHERE);
 
   assert.equal(catalogue.get("scout").description, "scout");
 });

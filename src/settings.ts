@@ -12,8 +12,6 @@ export interface Settings {
   maxConcurrency: number;
   /** Wall clock limit of one run. */
   timeoutMinutes: number;
-  /** Model of an agent file that names none, or undefined for the host default. */
-  defaultModel: string | undefined;
   /** Agent directories that are searched with the user root. */
   agentDirs: string[];
 }
@@ -22,7 +20,6 @@ export const DEFAULTS: Settings = {
   maxDepth: 3,
   maxConcurrency: 4,
   timeoutMinutes: 30,
-  defaultModel: undefined,
   agentDirs: [],
 };
 
@@ -32,7 +29,6 @@ const SettingsFile = Type.Object({
   maxDepth: Type.Optional(Type.Integer({ minimum: 1 })),
   maxConcurrency: Type.Optional(Type.Integer({ minimum: 1 })),
   timeoutMinutes: Type.Optional(Type.Number({ minimum: 0 })),
-  defaultModel: Type.Optional(Type.String()),
   agentDirs: Type.Optional(Type.Array(Type.String())),
 });
 
@@ -114,7 +110,6 @@ export function loadSettings(files: string[]): LoadedSettings {
       maxDepth: values.maxDepth ?? DEFAULTS.maxDepth,
       maxConcurrency: values.maxConcurrency ?? DEFAULTS.maxConcurrency,
       timeoutMinutes: values.timeoutMinutes ?? DEFAULTS.timeoutMinutes,
-      defaultModel: values.defaultModel ?? DEFAULTS.defaultModel,
       agentDirs: (values.agentDirs ?? DEFAULTS.agentDirs).map(expandHome),
     },
     warning: warnings.length === 0 ? undefined : warnings.join(" "),

@@ -22,6 +22,12 @@ export function resultMessage(record: RunRecord, text: string): string {
 
 export interface RunOptions {
   agent: AgentDefinition;
+  /**
+   * The model this child runs, or undefined for the pi default. The dispatcher
+   * resolved it against the models of the session, so the agent file model is
+   * not used here. See `effectiveModel` in src/dispatch.ts.
+   */
+  model: string | undefined;
   /** Depth, limit, tools and extension files of this child. */
   nesting: ChildNesting;
   /**
@@ -103,22 +109,17 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  */
 function childArguments(
   agent: AgentDefinition,
+  model: string | undefined,
   nesting: ChildNesting,
   skillsBlock: string,
 ): string[] {
-  const args = [
-    "--mode",
-    "json",
-    "--print",
-    "--no-skills",
-    "--no-context-files",
-  ];
+  const args = ["--mode", "json", "--print", "--no-skills", "--no-context-files"];
 
   if (nesting.tools.length === 0) args.push("--no-tools");
   else args.push("--tools", nesting.tools.join(","));
   for (const file of nesting.extensions) args.push("--extension", file);
 
-  if (agent.model !== undefined) args.push("--model", agent.model);
+  if (model !== undefined) args.push("--model", model);
 
   // An empty body still sends the flag. A replace agent with an empty body asks
   // for an empty system prompt, not for the pi default prompt.
@@ -137,7 +138,7 @@ function childArguments(
  * src/run-record.ts, which every event below reports to.
  */
 export function createRun(options: RunOptions): Run {
-  const args = childArguments(options.agent, options.nesting, options.skillsBlock);
+  const args = childArguments(options.agent, options.model, options.nesting, options.skillsBlock);
   const id = randomBytes(4).toString("hex");
   const dir = join(options.runsDir, id);
   mkdirSync(dir, { recursive: true });
@@ -145,7 +146,7 @@ export function createRun(options: RunOptions): Run {
   const state = createRunRecord(dir, {
     id,
     agent: options.agent.name,
-    model: options.agent.model ?? null,
+    model: options.model ?? null,
     depth: options.nesting.depth,
     removedTools: options.nesting.removed,
   });
