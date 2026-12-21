@@ -25,7 +25,7 @@ You explore a codebase and answer one question about it.
 | `description`      | no       | One sentence about the agent. The prompt block shows it     |
 | `tools`            | yes      | Tool names the child may call. An empty list gives no tool  |
 | `skills`           | no       | Skill names the child receives. Absent names no skill       |
-| `model`            | no       | Model of the child, as a full `provider/id` reference       |
+| `model`            | no       | Model of the child. A full `provider/id` reference          |
 | `maxDepth`         | no       | Depth limit below this agent. A whole number of one or more |
 | `systemPromptMode` | no       | `replace` by default, or `append`                           |
 

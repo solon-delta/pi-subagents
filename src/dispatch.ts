@@ -144,7 +144,7 @@ function agentsBlock(catalogue: AgentCatalogue, parent: Nesting, tools: ToolSour
 }
 
 /** The model one child runs, and the sentence that reports a fallback. */
-export interface ChosenModel {
+export interface EffectiveModel {
   /** The reference for `--model`, or undefined for the pi default. */
   model: string | undefined;
   /** A sentence for the tool result, or the empty text when nothing changed. */
@@ -167,17 +167,19 @@ export function effectiveModel(
   asked: string | undefined,
   active: string | undefined,
   available: string[],
-): ChosenModel {
+): EffectiveModel {
   if (asked === undefined) return { model: active, note: "" };
   if (available.includes(asked)) return { model: asked, note: "" };
 
   const matches = available.filter((ref) => ref.slice(ref.indexOf("/") + 1) === asked);
   if (matches.length === 1) return { model: matches[0], note: "" };
 
+  // One sentence serves both misses. An ambiguous bare id is carried by two
+  // available models, so "not available" would state a wrong reason for it.
   const uses = active === undefined ? "the default model of pi" : active;
   return {
     model: active,
-    note: ` The agent file asks for the model "${asked}", which is not available here, so the run uses ${uses}.`,
+    note: ` The agent file asks for the model "${asked}", which matches no single available model here, so the run uses ${uses}.`,
   };
 }
 
@@ -235,8 +237,6 @@ export function createDispatcher(host: Host): Dispatcher {
       // A skill name that no root carries fails the launch here too, while
       // nothing is on disk yet.
       const skillsBlock = skills.promptBlock(agent.skills, agent.name);
-      // The active model and the available models are both read now, because
-      // the user can switch the model between two turns.
       const chosen = effectiveModel(agent.model, host.activeModel(), host.availableModels());
       const run = createRun({
         agent,

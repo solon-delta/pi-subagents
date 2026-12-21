@@ -107,24 +107,20 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  * tools, extension tools and SDK tools, so an extension that the child loads
  * gives it no tool that the list leaves out.
  */
-function childArguments(
-  agent: AgentDefinition,
-  model: string | undefined,
-  nesting: ChildNesting,
-  skillsBlock: string,
-): string[] {
+function childArguments(options: RunOptions): string[] {
+  const { agent, nesting } = options;
   const args = ["--mode", "json", "--print", "--no-skills", "--no-context-files"];
 
   if (nesting.tools.length === 0) args.push("--no-tools");
   else args.push("--tools", nesting.tools.join(","));
   for (const file of nesting.extensions) args.push("--extension", file);
 
-  if (model !== undefined) args.push("--model", model);
+  if (options.model !== undefined) args.push("--model", options.model);
 
   // An empty body still sends the flag. A replace agent with an empty body asks
   // for an empty system prompt, not for the pi default prompt.
   const flag = agent.systemPromptMode === "append" ? "--append-system-prompt" : "--system-prompt";
-  args.push(flag, `${agent.systemPrompt}${skillsBlock}`);
+  args.push(flag, `${agent.systemPrompt}${options.skillsBlock}`);
 
   return args;
 }
@@ -138,7 +134,7 @@ function childArguments(
  * src/run-record.ts, which every event below reports to.
  */
 export function createRun(options: RunOptions): Run {
-  const args = childArguments(options.agent, options.model, options.nesting, options.skillsBlock);
+  const args = childArguments(options);
   const id = randomBytes(4).toString("hex");
   const dir = join(options.runsDir, id);
   mkdirSync(dir, { recursive: true });
