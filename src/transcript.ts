@@ -32,23 +32,30 @@ const MessageEnd = Type.Object({
 });
 
 /**
- * The message of the pi event, as far as this module models it. pi also sends
- * a bash message and a tool result, which carry no role of a conversation and
- * drop out of the schema above.
+ * The message of the child stream, as far as this module models it. pi also
+ * sends a bash message and a tool result. Those carry no role of a
+ * conversation, so they drop out here and in the schema above.
  */
-type WireMessage = Extract<
+type ChildMessage = Extract<
   Extract<JsonAgentSessionEvent, { type: "message_end" }>["message"],
   { role: "assistant" | "user" }
 >;
 
 /**
- * The schema stays a runtime check, because the child stream is text that no
- * compiler sees. This line ties it to the type of pi all the same: a message
- * of pi that the schema would reject makes the type below `false`, and the
- * constraint then fails the typecheck.
+ * The schema above stays a runtime check, because the child stream is text
+ * that no compiler sees. The type below ties it to the type of pi all the
+ * same. A message of pi that the schema would reject makes it `false`, and the
+ * constant then fails the typecheck.
+ *
+ * The first branch catches an empty `ChildMessage`, because `never` satisfies
+ * every constraint. pi renaming a role gives that empty type.
  */
-type WireFitsSchema = WireMessage extends Static<typeof MessageEnd>["message"] ? true : false;
-const _wireFits: WireFitsSchema = true;
+type ChildMessageFitsSchema = [ChildMessage] extends [never]
+  ? false
+  : ChildMessage extends Static<typeof MessageEnd>["message"]
+    ? true
+    : false;
+const _fits: ChildMessageFitsSchema = true;
 
 /** One message of the stream, after the two content shapes become one. */
 interface Message {

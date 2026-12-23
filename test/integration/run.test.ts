@@ -51,13 +51,12 @@ function runStarted(run: Run): Promise<RunOutcome> {
 const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
 
 /**
- * The command line that the child received, after pi itself has read it. The
- * parser of pi is the contract: a flag that pi no longer knows lands in
- * `unknownFlags`, because pi keeps an unknown flag for an extension instead of
- * failing, and a value that pi rejects lands in `diagnostics`. The parser
- * stops there, so it says nothing about a tool name or an extension file.
+ * The command line of the child, checked against the parser of pi. pi keeps an
+ * unknown flag for an extension instead of failing, so a flag that pi dropped
+ * shows up in `unknownFlags`. The parser reads the line and stops, so it says
+ * nothing about a tool name or an extension file.
  */
-function readArgv(runsDir: string): string[] {
+function acceptedArgv(runsDir: string): string[] {
   const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
 
   const parsed = parseArgs(argv);
@@ -108,7 +107,7 @@ test("a run drives the fake child and reports its answer", async () => {
   assert.match(run.id, /^[0-9a-f]{8}$/);
   const outcome = await runStarted(run);
 
-  const argv = readArgv(runsDir);
+  const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -155,7 +154,7 @@ test("a task that starts with @ reaches the child unchanged", async () => {
   await runStarted(run);
 
   assert.equal(readFileSync(join(runsDir, "stdin.txt"), "utf8"), "@types migration");
-  const argv = readArgv(runsDir);
+  const argv = acceptedArgv(runsDir);
   assert.ok(!argv.some((arg) => arg.includes("@types")));
 });
 
@@ -178,7 +177,7 @@ test("an append agent without tools gets the append flag and --no-tools", async 
   });
   await runStarted(run);
 
-  const argv = readArgv(runsDir);
+  const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -204,7 +203,7 @@ test("a tool name of this extension puts the extension file on the command line"
   });
   await runStarted(run);
 
-  const argv = readArgv(runsDir);
+  const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -234,7 +233,7 @@ test("the skill block goes to the child after the body of the agent file", async
   });
   await runStarted(run);
 
-  const argv = readArgv(runsDir);
+  const argv = acceptedArgv(runsDir);
   assert.ok(argv.includes("--no-skills"));
   assert.equal(
     argv[argv.indexOf("--system-prompt") + 1],

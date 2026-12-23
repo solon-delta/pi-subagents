@@ -1,12 +1,8 @@
 #!/usr/bin/env node
 // A fake pi executable. It records its arguments and its stdin, prints canned
 // JSONL events, and exits with a chosen code. This is the single test seam.
-//
-// The real pi runs as a child process, so a test needs a process: an exit code,
-// a stdin, a signal handler and a child that hangs. The SDK of pi runs in the
-// same process and gives none of that, which is why this script exists. The
-// event this file prints carries the type of pi, so a change of the wire shape
-// fails the typecheck instead of the tests.
+// The SDK of pi cannot stand in for it. A test needs an exit code, a stdin, a
+// signal and a child that hangs, and the SDK runs in this same process.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
