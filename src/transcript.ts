@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 
@@ -29,6 +30,25 @@ const MessageEnd = Type.Object({
     content: Type.Union([PlainContent, PartContent]),
   }),
 });
+
+/**
+ * The message of the pi event, as far as this module models it. pi also sends
+ * a bash message and a tool result, which carry no role of a conversation and
+ * drop out of the schema above.
+ */
+type WireMessage = Extract<
+  Extract<JsonAgentSessionEvent, { type: "message_end" }>["message"],
+  { role: "assistant" | "user" }
+>;
+
+/**
+ * The schema stays a runtime check, because the child stream is text that no
+ * compiler sees. This line ties it to the type of pi all the same: a message
+ * of pi that the schema would reject makes the type below `false`, and the
+ * constraint then fails the typecheck.
+ */
+type WireFitsSchema = WireMessage extends Static<typeof MessageEnd>["message"] ? true : false;
+const _wireFits: WireFitsSchema = true;
 
 /** One message of the stream, after the two content shapes become one. */
 interface Message {

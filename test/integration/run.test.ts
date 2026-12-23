@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { parseArgs } from "@earendil-works/pi-coding-agent";
+
 import type { AgentDefinition } from "../../src/agent-file.ts";
 import { type ChildNesting, childNesting, type ToolSource } from "../../src/nesting.ts";
 import { createRun, type Run, type RunOutcome } from "../../src/run.ts";
@@ -46,7 +48,27 @@ function runStarted(run: Run): Promise<RunOutcome> {
   return run.done;
 }
 
-const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
+const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
+
+/**
+ * The command line that the child received, after pi itself has read it. The
+ * parser of pi is the contract: a flag that pi no longer knows lands in
+ * `unknownFlags`, because pi keeps an unknown flag for an extension instead of
+ * failing, and a value that pi rejects lands in `diagnostics`. The parser
+ * stops there, so it says nothing about a tool name or an extension file.
+ */
+function readArgv(runsDir: string): string[] {
+  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+
+  const parsed = parseArgs(argv);
+  assert.deepEqual([...parsed.unknownFlags], [], "pi knows every flag of the child");
+  assert.deepEqual(parsed.diagnostics, [], "pi accepts every flag value of the child");
+  // The task goes in on stdin. A positional argument would make pi read a file.
+  assert.deepEqual(parsed.messages, []);
+  assert.deepEqual(parsed.fileArgs, []);
+
+  return argv;
+}
 
 const agent: AgentDefinition = {
   name: "reviewer",
@@ -86,7 +108,7 @@ test("a run drives the fake child and reports its answer", async () => {
   assert.match(run.id, /^[0-9a-f]{8}$/);
   const outcome = await runStarted(run);
 
-  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+  const argv = readArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -133,7 +155,7 @@ test("a task that starts with @ reaches the child unchanged", async () => {
   await runStarted(run);
 
   assert.equal(readFileSync(join(runsDir, "stdin.txt"), "utf8"), "@types migration");
-  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+  const argv = readArgv(runsDir);
   assert.ok(!argv.some((arg) => arg.includes("@types")));
 });
 
@@ -156,7 +178,7 @@ test("an append agent without tools gets the append flag and --no-tools", async 
   });
   await runStarted(run);
 
-  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+  const argv = readArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -182,7 +204,7 @@ test("a tool name of this extension puts the extension file on the command line"
   });
   await runStarted(run);
 
-  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+  const argv = readArgv(runsDir);
   assert.deepEqual(argv, [
     "--mode",
     "json",
@@ -212,7 +234,7 @@ test("the skill block goes to the child after the body of the agent file", async
   });
   await runStarted(run);
 
-  const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
+  const argv = readArgv(runsDir);
   assert.ok(argv.includes("--no-skills"));
   assert.equal(
     argv[argv.indexOf("--system-prompt") + 1],

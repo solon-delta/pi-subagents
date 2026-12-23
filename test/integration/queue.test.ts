@@ -16,7 +16,7 @@ function runStarted(run: Run): Promise<RunOutcome> {
   return run.done;
 }
 
-const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
+const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
 
 const agent: AgentDefinition = {
   name: "explorer",

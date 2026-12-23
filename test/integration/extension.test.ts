@@ -28,7 +28,7 @@ import { Type } from "typebox";
 import { Check } from "typebox/value";
 
 const extensionPath = fileURLToPath(new URL("../../index.ts", import.meta.url));
-const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
+const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
 
 /** What pi accepts as message content, taken from the action it belongs to. */
 type Content = Parameters<ExtensionActions["sendMessage"]>[0]["content"];
