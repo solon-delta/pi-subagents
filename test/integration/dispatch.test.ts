@@ -19,7 +19,7 @@ import { createDispatcher, type Host } from "../../src/dispatch.ts";
 import type { ToolSource } from "../../src/nesting.ts";
 import type { RunRecord } from "../../src/run.ts";
 
-const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
+const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
 /** The extension file of this package, which backs the two subagent tools. */
 const self = fileURLToPath(new URL("../../index.ts", import.meta.url));
 

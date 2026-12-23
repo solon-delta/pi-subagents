@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 // A fake pi executable. It records its arguments and its stdin, prints canned
 // JSONL events, and exits with a chosen code. This is the single test seam.
+// The SDK of pi cannot stand in for it. A test needs an exit code, a stdin, a
+// signal and a child that hangs, and the SDK runs in this same process.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
+
+import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 // The run log of the concurrency test. Each child writes one line when it
 // starts and one line when it ends, and it holds the slot in between.
@@ -21,13 +25,37 @@ const stdinOut = process.env.FAKE_PI_STDIN_OUT;
 if (stdinOut !== undefined) writeFileSync(stdinOut, readFileSync(0, "utf8"));
 
 const answer = process.env.FAKE_PI_ANSWER ?? "The task is done.";
-const events = [
+
+/** The one event that src/transcript.ts reads. Its type comes from pi. */
+const messageEnd: Extract<JsonAgentSessionEvent, { type: "message_end" }> = {
+  type: "message_end",
+  message: {
+    role: "assistant",
+    content: [{ type: "text", text: answer }],
+    // The fields below carry no information for a test. The type of pi asks
+    // for them, so they hold zero and a name that says where they come from.
+    api: "anthropic-messages",
+    provider: "fake",
+    model: "fake",
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  },
+};
+
+// The session header is no session event of pi, and the two brackets carry
+// required fields that no test reads. Only the message above takes the type.
+const events: unknown[] = [
   { type: "session", version: 3, id: "fake", cwd: process.cwd() },
   { type: "agent_start" },
-  {
-    type: "message_end",
-    message: { role: "assistant", content: [{ type: "text", text: answer }] },
-  },
+  messageEnd,
   { type: "agent_end" },
 ];
 for (const event of events) process.stdout.write(`${JSON.stringify(event)}\n`);

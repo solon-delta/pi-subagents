@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 
@@ -29,6 +30,34 @@ const MessageEnd = Type.Object({
     content: Type.Union([PlainContent, PartContent]),
   }),
 });
+
+/**
+ * The message of the child stream, as far as this module models it. pi also
+ * sends a bash message and a tool result. Those carry no role of a
+ * conversation, so they drop out here and in the schema above.
+ */
+type ChildMessage = Extract<
+  Extract<JsonAgentSessionEvent, { type: "message_end" }>["message"],
+  { role: "assistant" | "user" }
+>;
+
+/**
+ * The schema above stays a runtime check, because the child stream is text
+ * that no compiler sees. The two types below tie it to the type of pi all the
+ * same. A message of pi that the schema would reject gives `false`, and the
+ * constraint of `Holds` then fails the typecheck. Both types carry no value,
+ * so nothing of this reaches the running module.
+ *
+ * The first branch catches an empty `ChildMessage`, because `never` satisfies
+ * every constraint. pi renaming a role gives that empty type.
+ */
+type ChildMessageFitsSchema = [ChildMessage] extends [never]
+  ? false
+  : ChildMessage extends Static<typeof MessageEnd>["message"]
+    ? true
+    : false;
+type Holds<T extends true> = T;
+type _ChildMessageFits = Holds<ChildMessageFitsSchema>;
 
 /** One message of the stream, after the two content shapes become one. */
 interface Message {
