@@ -43,9 +43,10 @@ type ChildMessage = Extract<
 
 /**
  * The schema above stays a runtime check, because the child stream is text
- * that no compiler sees. The type below ties it to the type of pi all the
- * same. A message of pi that the schema would reject makes it `false`, and the
- * constant then fails the typecheck.
+ * that no compiler sees. The two types below tie it to the type of pi all the
+ * same. A message of pi that the schema would reject gives `false`, and the
+ * constraint of `Holds` then fails the typecheck. Both types carry no value,
+ * so nothing of this reaches the running module.
  *
  * The first branch catches an empty `ChildMessage`, because `never` satisfies
  * every constraint. pi renaming a role gives that empty type.
@@ -55,7 +56,8 @@ type ChildMessageFitsSchema = [ChildMessage] extends [never]
   : ChildMessage extends Static<typeof MessageEnd>["message"]
     ? true
     : false;
-const _fits: ChildMessageFitsSchema = true;
+type Holds<T extends true> = T;
+type _ChildMessageFits = Holds<ChildMessageFitsSchema>;
 
 /** One message of the stream, after the two content shapes become one. */
 interface Message {
