@@ -62,6 +62,7 @@ function liveTools(): ToolInfo[] {
     description: name,
     parameters: Type.Object({}),
     promptGuidelines: undefined,
+    exposure: "direct",
     sourceInfo: { path, source, scope: "user", origin: "top-level" },
   });
 
@@ -105,11 +106,13 @@ async function harness() {
     },
     sendUserMessage: unbound,
     appendEntry: unbound,
+    appendUsage: unbound,
     setSessionName: unbound,
     getSessionName: unbound,
     setLabel: unbound,
     getActiveTools: () => [],
     getAllTools: liveTools,
+    getSettings: unbound,
     setActiveTools: unbound,
     refreshTools: unbound,
     getCommands: () => [],
@@ -161,7 +164,7 @@ async function callSubagent(runner: ExtensionRunner, task: string): Promise<Tool
     { agent: "explorer", task },
     AbortSignal.timeout(30_000),
     () => {},
-    runner.createContext(),
+    runner.createToolContext("call-1", undefined),
   );
 
   const answer = text(result.content);
@@ -195,7 +198,7 @@ test("the stop tool reports an unknown run id", async () => {
     { runId: "deadbeef" },
     undefined,
     () => {},
-    runner.createContext(),
+    runner.createToolContext("call-1", undefined),
   );
 
   assert.match(text(result.content), /No subagent run "deadbeef"/);
@@ -210,6 +213,24 @@ test("the tool takes an agent name and a task text", async () => {
   assert.ok(!Check(schema, { task: "Find the entry point" }), "the agent name is optional");
 });
 
+/**
+ * Start a turn the way pi starts one, and read the prompt the extension left.
+ * Pi renders the base prompt from the options, and a handler that changes the
+ * prompt writes it back as `forceSystemPrompt`.
+ */
+async function turnPrompt(
+  runner: ExtensionRunner,
+  prompt: string,
+  cwd: string,
+): Promise<string | undefined> {
+  const result = await runner.emitBeforeAgentStart(
+    { messageType: "user", prompt },
+    { customPrompt: "Base prompt.", cwd },
+  );
+
+  return result.systemPromptOptions.forceSystemPrompt;
+}
+
 test("every turn carries the agents of the session in the system prompt", async () => {
   const { runner, cwd } = await harness();
   mkdirSync(join(cwd, CONFIG_DIR_NAME, "agents"), { recursive: true });
@@ -218,11 +239,7 @@ test("every turn carries the agents of the session in the system prompt", async 
     "---\ndescription: Reviews a diff.\ntools: [read, grep]\n---\n\nYou review code.\n",
   );
 
-  const result = await runner.emitBeforeAgentStart("Split this task", undefined, "Base prompt.", {
-    cwd,
-  });
-
-  const prompt = result?.systemPrompt;
+  const prompt = await turnPrompt(runner, "Split this task", cwd);
   assert.ok(prompt !== undefined, "the turn got no system prompt from the extension");
   assert.ok(prompt.startsWith("Base prompt."));
   assert.match(prompt, /<available_agents>/);
@@ -233,15 +250,13 @@ test("every turn carries the agents of the session in the system prompt", async 
 test("a second turn gets one block, because pi hands over the base prompt again", async () => {
   const { runner, cwd } = await harness();
 
-  const first = await runner.emitBeforeAgentStart("Split this", undefined, "Base prompt.", { cwd });
+  const first = await turnPrompt(runner, "Split this", cwd);
   // pi keeps the answer for one turn and passes the base prompt again, so the
   // handler of the next turn must never see the block of the turn before it.
-  const second = await runner.emitBeforeAgentStart("Split this too", undefined, "Base prompt.", {
-    cwd,
-  });
+  const second = await turnPrompt(runner, "Split this too", cwd);
 
-  assert.equal(second?.systemPrompt, first?.systemPrompt);
-  assert.equal(second?.systemPrompt?.match(/<available_agents>/g)?.length, 1);
+  assert.equal(second, first);
+  assert.equal(second?.match(/<available_agents>/g)?.length, 1);
 });
 
 test("an agent file with an unknown tool name fails the tool call", async () => {
@@ -258,7 +273,7 @@ test("an agent file with an unknown tool name fails the tool call", async () => 
       { agent: "typo-tools", task: "Find the entry point" },
       undefined,
       () => {},
-      runner.createContext(),
+      runner.createToolContext("call-1", undefined),
     ),
     (error: Error) => {
       assert.match(error.message, /webserch/);
@@ -310,7 +325,7 @@ test("a spawn above the limit is queued and starts after the parent turn ends", 
 
     // The parent turn ends here. pi fires this event when a run has settled
     // and nothing else in the turn will follow. The queue must still drain.
-    await runner.emit({ type: "agent_settled" });
+    await runner.emit({ type: "agent_settled", aborted: false });
 
     while (sent.length < 2) await setTimeout(20);
     assert.equal(status(second.runId), "completed");
