@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import type { AgentDefinition } from "./agent-file.ts";
-import type { ChildNesting } from "./nesting.ts";
+import { type ChildNesting, isSyntheticPath } from "./nesting.ts";
 import { createRunRecord, type RunRecord, type RunStatus } from "./run-record.ts";
 import { createTranscript } from "./transcript.ts";
 
@@ -113,7 +113,12 @@ function childArguments(options: RunOptions): string[] {
 
   if (nesting.tools.length === 0) args.push("--no-tools");
   else args.push("--tools", nesting.tools.join(","));
-  for (const file of nesting.extensions) args.push("--extension", file);
+  // A synthetic path names no file, and the child loader rejects it. Nesting
+  // keeps one out of this list already, so this is the second gate: a slip
+  // there must not reach the command line of the child.
+  for (const file of nesting.extensions) {
+    if (!isSyntheticPath(file)) args.push("--extension", file);
+  }
 
   if (options.model !== undefined) args.push("--model", options.model);
 

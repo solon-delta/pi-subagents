@@ -22,9 +22,12 @@ const agent: AgentDefinition = {
   file: "/agents/splitter.md",
 };
 
-/** A built-in tool of pi, which carries no extension file. */
+/**
+ * A built-in tool of pi, which carries no extension file. The live tool list
+ * of pi 1.11 spells such a path `builtin:<name>`, with no angle bracket.
+ */
 function builtIn(name: string): ToolSource {
-  return { name, path: `<builtin:${name}>` };
+  return { name, path: `builtin:${name}` };
 }
 
 /** The extension file that backs the two tools of this package. */
@@ -76,6 +79,17 @@ test("a built-in tool needs no extension file", () => {
     SESSION_TOOLS,
   );
 
+  assert.deepEqual(child.extensions, []);
+});
+
+test("a built-in tool in the legacy bracket spelling needs no extension file either", () => {
+  // An older pi wrote `<builtin:read>`. Both spellings must stay synthetic, so
+  // neither one reaches the child as an extension file.
+  const legacy = [{ name: "read", path: "<builtin:read>" }];
+
+  const child = childNesting({ depth: 0, limit: 3 }, { ...agent, tools: ["read"] }, legacy);
+
+  assert.deepEqual(child.tools, ["read"]);
   assert.deepEqual(child.extensions, []);
 });
 

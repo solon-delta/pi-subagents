@@ -219,6 +219,34 @@ test("a tool name of this extension puts the extension file on the command line"
   ]);
 });
 
+test("a synthetic path never reaches the command line as an extension file", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
+  const launch = rootLaunch({ ...agent, tools: ["read"], model: undefined });
+
+  const run = createRun({
+    ...launch,
+    // The classification of src/nesting.ts keeps these out already. The run
+    // module is the second gate, so this list names what a slip there would
+    // hand over: a built-in path in both spellings, and an SDK path.
+    nesting: {
+      ...launch.nesting,
+      extensions: ["builtin:read", "<builtin:read>", "<sdk:ask>", self],
+    },
+    task: "Read the file",
+    cwd: runsDir,
+    runsDir,
+    env: environment(runsDir, "0"),
+    timeoutMs: 0,
+  });
+  await runStarted(run);
+
+  const argv = acceptedArgv(runsDir);
+  assert.deepEqual(
+    argv.filter((_, index) => argv[index - 1] === "--extension"),
+    [self],
+  );
+});
+
 test("the skill block goes to the child after the body of the agent file", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
