@@ -334,6 +334,27 @@ test(
     );
     assert.match(verdict, /^FINAL token seen: yes/, "the parent never reported the token");
 
+    // The child owns its session log. It writes one file, it writes it into its
+    // own run directory, and it writes it under the id of the run, so nothing of
+    // the child lands in the session group of the working directory, where
+    // `--continue` and the session picker would offer it to the user.
+    const sessionFiles = readdirSync(runDir).filter((name) => name.endsWith(".jsonl"));
+    assert.deepEqual(
+      sessionFiles.map((name) => name.slice(name.indexOf("_") + 1)),
+      [`${ids[0]}.jsonl`],
+      `the run directory holds ${sessionFiles.length} session files instead of one`,
+    );
+    const group = readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl"));
+    assert.equal(
+      group.length,
+      1,
+      `the session group holds ${group.length} session files instead of the one of the parent`,
+    );
+    assert.ok(
+      group[0].endsWith(`${state.sessionId}.jsonl`),
+      `the session group holds ${group[0]} and not the session of the parent`,
+    );
+
     assert.ok(
       transcript.rows.includes("[tool read]"),
       `the child never called the built-in read tool:\n${transcript.rows.join("\n")}`,

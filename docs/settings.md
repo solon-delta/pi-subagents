@@ -49,11 +49,21 @@ of the main agent ends.
 ## Run state on disk
 
 Each run gets a directory under the session directory:
-`<session dir>/subagents/<session id>/<run id>/`. It holds `transcript.jsonl`
-with every child event and `run.json` with the agent name, the model, the depth,
-the tools the launch removed, the queue time, the start time, the end time, and
-the status. The status is `queued`, `running`, `completed`, `failed` or
-`stopped`. Nothing is deleted.
+`<session dir>/subagents/<session id>/<run id>/`. It holds up to three files.
+
+- `<timestamp>_<run id>.jsonl`, the pi session file of the child. The child
+  writes it, because the launch names the run directory with `--session-dir` and
+  the run id with `--session-id`. The fleet view reads it. A child that died
+  before its first message has no such file, because pi writes one only once a
+  session holds a message.
+- `run.json` with the agent name, the model, the depth, the tools the launch
+  removed, the queue time, the start time, the end time, and the status. The
+  status is `queued`, `running`, `completed`, `failed` or `stopped`.
+- `stderr.log`, when the child wrote to stderr. pi warns there about a session
+  id that it has not seen, so most runs hold this file.
+
+The run directory of a child is the session directory of that child, so a run
+that the child starts lands under it. Nothing is deleted.
 
 An ephemeral session, which pi starts with `--no-session`, writes no session
 file, so a run has no directory to live in. The subagent tool refuses every

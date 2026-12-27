@@ -57,7 +57,7 @@ export interface Host {
 
 export interface Launch {
   id: string;
-  /** Directory with the transcript and the metadata record of this run. */
+  /** Directory with the session file of the child and the record of this run. */
   dir: string;
   /**
    * The status of the run at the moment of the launch: "running" when a slot

@@ -150,7 +150,6 @@ test("a dispatched run starts at once and keeps its files under the runs directo
     `Started subagent "explorer" as run ${launch.id}. Do not poll for the result.`,
   );
   assert.equal(launch.dir, join(fake.runsDir, launch.id));
-  assert.ok(existsSync(join(launch.dir, "transcript.jsonl")));
   assert.ok(existsSync(join(launch.dir, "run.json")));
 });
 
@@ -490,14 +489,11 @@ function hangingHost(userSettings: string): Fake {
   }
 }
 
-test("a stopped run gets the stopped status and keeps its transcript", async () => {
+test("a stopped run gets the stopped status and says why it ended", async () => {
   const fake = hangingHost("{}");
   const dispatcher = createDispatcher(fake.host);
 
   const launch = dispatcher.dispatch("explorer", "Find the entry point");
-  // The child prints its events and then hangs. Stop it once it has written.
-  const transcript = join(launch.dir, "transcript.jsonl");
-  while (readFileSync(transcript, "utf8") === "") await setTimeout(20);
 
   assert.equal(dispatcher.stop(launch.id), `Stopped subagent run ${launch.id}.`);
   while (fake.results.length === 0) await setTimeout(20);
@@ -506,7 +502,6 @@ test("a stopped run gets the stopped status and keeps its transcript", async () 
   assert.equal(fake.results[0].status, "stopped");
   assert.equal(fileStatus(launch.dir), "stopped");
   assert.match(fake.messages[0], /stopped before it finished/);
-  assert.ok(readFileSync(transcript, "utf8").length > 0, "the transcript was dropped");
 });
 
 test("a run that passes the time limit is killed and fails", async () => {
