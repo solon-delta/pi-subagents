@@ -56,9 +56,16 @@ function modelRef(model: { provider: string; id: string }): string {
   return `${model.provider}/${model.id}`;
 }
 
-/** The directory that holds one subdirectory per run of this session. */
-function runsDir(ctx: ExtensionContext): string {
-  return join(ctx.sessionManager.getSessionDir(), "subagents", ctx.sessionManager.getSessionId());
+/**
+ * The directory that holds one subdirectory per run of this session, or
+ * undefined for an ephemeral session. pi runs one when it starts with
+ * `--no-session`, and the session directory is the empty string there, which
+ * would make this path relative to the working directory of the user.
+ */
+function runsDir(ctx: ExtensionContext): string | undefined {
+  const sessionDir = ctx.sessionManager.getSessionDir();
+  if (sessionDir === "") return undefined;
+  return join(sessionDir, "subagents", ctx.sessionManager.getSessionId());
 }
 
 export default function (pi: ExtensionAPI) {
@@ -176,7 +183,13 @@ export default function (pi: ExtensionAPI) {
         // so the status line of the session lands in the right place.
         ctx.ui.notify(sessionDispatcher(ctx).stop(runId), "info");
       };
-      await showView(ctx, inspectorView(runsDir(ctx), stop));
+      const dir = runsDir(ctx);
+      // An ephemeral session can start no run, so it has nothing to inspect.
+      if (dir === undefined) {
+        ctx.ui.notify("This pi session is ephemeral, so it has no subagent runs.", "info");
+        return;
+      }
+      await showView(ctx, inspectorView(dir, stop));
     },
   });
 
