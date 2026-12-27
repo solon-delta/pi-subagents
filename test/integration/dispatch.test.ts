@@ -54,6 +54,8 @@ interface Fake {
   statusLines: (string | undefined)[];
   /** The current runs directory. A test moves it to model a later tool call. */
   runsDir: string;
+  /** True models an ephemeral session, which reports no runs directory. */
+  ephemeral: boolean;
   cwd: string;
   /** The live tool list of the fake session. A test narrows it. */
   tools: ToolSource[];
@@ -78,13 +80,14 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
   let cwd = mkdtempSync(join(tmpdir(), "dispatch-cwd-"));
   let tools = SESSION_TOOLS;
   let activeModel: string | undefined = ACTIVE_MODEL;
+  let ephemeral = false;
 
   const host: Host = {
     cwd: () => cwd,
     home: join(tmpdir(), "dispatch-no-home"),
     agentDir,
     projectTrusted: true,
-    runsDir: () => runsDir,
+    runsDir: () => (ephemeral ? undefined : runsDir),
     tools: () => tools,
     activeModel: () => activeModel,
     availableModels: () => AVAILABLE_MODELS,
@@ -108,6 +111,12 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
     },
     set runsDir(next: string) {
       runsDir = next;
+    },
+    get ephemeral() {
+      return ephemeral;
+    },
+    set ephemeral(next: boolean) {
+      ephemeral = next;
     },
     get cwd() {
       return cwd;
@@ -231,6 +240,29 @@ test("a launch at the depth limit is refused and no run directory is written", (
     },
   );
   assert.deepEqual(readdirSync(fake.runsDir), []);
+});
+
+test("a launch in an ephemeral session is refused and writes nothing", () => {
+  const fake = fakeHost("{}");
+  fake.ephemeral = true;
+
+  assert.throws(
+    () => createDispatcher(fake.host).dispatch("explorer", "Find the entry point"),
+    /ephemeral/,
+  );
+  // The relative path that the bug built landed here, in the project of the
+  // user, so this is the assertion that the refusal has to keep true.
+  assert.ok(!existsSync(join(fake.cwd, "subagents")), "the refused launch took disk");
+});
+
+test("an ephemeral session gets one sentence and no block", () => {
+  const fake = fakeHost("{}");
+  fake.ephemeral = true;
+
+  const block = createDispatcher(fake.host).promptBlock();
+
+  assert.match(block, /ephemeral/);
+  assert.ok(!block.includes("<available_agents>"), block);
 });
 
 test("the child of a run inherits the depth and the limit", async () => {

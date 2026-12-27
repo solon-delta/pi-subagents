@@ -55,6 +55,10 @@ the tools the launch removed, the queue time, the start time, the end time, and
 the status. The status is `queued`, `running`, `completed`, `failed` or
 `stopped`. Nothing is deleted.
 
+An ephemeral session, which pi starts with `--no-session`, writes no session
+file, so a run has no directory to live in. The subagent tool refuses every
+launch there, and the system prompt of such a session names no agent.
+
 ## Environment values
 
 | Name                     | Meaning                                    |

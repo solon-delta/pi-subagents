@@ -26,8 +26,11 @@ export interface Host {
   agentDir: string;
   /** True when the user trusts the project, which opens the project settings. */
   projectTrusted: boolean;
-  /** Directory that holds one subdirectory per run. It is read on every launch. */
-  runsDir(): string;
+  /**
+   * Directory that holds one subdirectory per run, or undefined when the
+   * session keeps no session file. It is read on every launch.
+   */
+  runsDir(): string | undefined;
   /**
    * The tools of this pi session, with the file of each one. It is read on
    * every launch, because an extension may register a tool at any time.
@@ -82,6 +85,14 @@ export interface Dispatcher {
   promptBlock(): string;
 }
 
+/**
+ * The reason that the dispatcher gives an ephemeral session, both in a refused
+ * launch and in the prompt block. See the term in CONTEXT.md.
+ */
+const EPHEMERAL =
+  "This pi session is ephemeral and keeps no session file, so a subagent run " +
+  "has nowhere to keep its record and the subagent tool cannot start an agent here.";
+
 const STOPPED = "The run was stopped before it finished.";
 const SHUTDOWN = "The run was stopped by the end of the pi session.";
 
@@ -96,7 +107,14 @@ function escapeXml(text: string): string {
  * refuse is left out, so the model never plans a run that cannot happen. The
  * `/subagent-agents` command still shows the user the reason of each one.
  */
-function agentsBlock(catalogue: AgentCatalogue, parent: Nesting, tools: ToolSource[]): string {
+function agentsBlock(
+  catalogue: AgentCatalogue,
+  parent: Nesting,
+  tools: ToolSource[],
+  ephemeral: boolean,
+): string {
+  if (ephemeral) return EPHEMERAL;
+
   if (parent.depth >= parent.limit) {
     return (
       `This process runs at subagent depth ${parent.depth}, which is its limit of ` +
@@ -230,6 +248,10 @@ export function createDispatcher(host: Host): Dispatcher {
       // The working directory of the session can move between two tool calls,
       // so the launch reads it now and not when the dispatcher was built.
       const cwd = host.cwd();
+      // A session without a session file is refused here, before the run would
+      // make its directory under the working directory of the user.
+      const runsDir = host.runsDir();
+      if (runsDir === undefined) throw new Error(EPHEMERAL);
       const agent = catalogue.get(name);
       // The depth and the tool list both refuse a launch here, before the run
       // makes a directory.
@@ -245,7 +267,7 @@ export function createDispatcher(host: Host): Dispatcher {
         skillsBlock,
         task,
         cwd,
-        runsDir: host.runsDir(),
+        runsDir,
         env: host.env,
         timeoutMs: settings.timeoutMinutes * 60_000,
       });
@@ -296,7 +318,7 @@ export function createDispatcher(host: Host): Dispatcher {
     promptBlock() {
       // The tool list is read again here, as a launch does, because an
       // extension may register a tool after this dispatcher was built.
-      return agentsBlock(catalogue, parent, host.tools());
+      return agentsBlock(catalogue, parent, host.tools(), host.runsDir() === undefined);
     },
 
     stopAll() {
