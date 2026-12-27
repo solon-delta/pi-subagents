@@ -103,7 +103,10 @@ parse is left out, and so is an agent that this process may not grant. Use
 `/subagent-agents` to see those agents with the error of each one.
 
 A process at its depth limit can start nothing. It gets one sentence about the
-limit instead of the block.
+limit instead of the block. An ephemeral session, which pi starts with
+`--no-session`, can start nothing either, and it gets one sentence about the
+missing session file.
+See [settings](settings.md).
 
 The block goes into the system prompt of the turn alone. Nothing of it is stored
 in your transcript.

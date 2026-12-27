@@ -86,9 +86,8 @@ export interface Dispatcher {
 }
 
 /**
- * The reason of both refusals of an ephemeral session. pi runs one when it
- * starts with `--no-session`, and such a session writes no session file, so a
- * run has nowhere to keep its transcript and its record.
+ * The reason that the dispatcher gives an ephemeral session, both in a refused
+ * launch and in the prompt block. See the term in CONTEXT.md.
  */
 const EPHEMERAL =
   "This pi session is ephemeral and keeps no session file, so a subagent run " +

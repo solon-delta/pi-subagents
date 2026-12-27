@@ -21,6 +21,14 @@ A child run starts on one model. Four terms name the values that decide it.
   it. An agent file model that no available model matches gives the active model
   here, so a wrong reference never fails the start of a child.
 
+## The session of a parent
+
+- **Ephemeral session** — a pi session that keeps no session file. pi runs one
+  when it starts with `--no-session`, and `getSessionDir()` gives the empty
+  string there. `runsDir` in `index.ts` reports `undefined` for it, and the
+  dispatcher refuses every launch of such a session, because a run has nowhere
+  to keep its transcript and its record.
+
 ## The path of a tool
 
 The live tool list of a session names a file for every tool. Three terms name
