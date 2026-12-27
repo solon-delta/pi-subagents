@@ -20,3 +20,18 @@ A child run starts on one model. Four terms name the values that decide it.
   `src/dispatch.ts` picks it from the three values above, and `run.json` records
   it. An agent file model that no available model matches gives the active model
   here, so a wrong reference never fails the start of a child.
+
+## The path of a tool
+
+The live tool list of a session names a file for every tool. Three terms name
+what a path can be.
+
+- **Synthetic path** — a path that names no file. pi writes one for a tool that
+  no extension file provides. `isSyntheticPath` in `src/nesting.ts` mirrors the
+  predicate of pi: a path that starts with `builtin:` or with `<`.
+- **Built-in tool** — a tool of pi itself, such as `read`. Its path is
+  `builtin:read` in pi 1.11, and `<builtin:read>` in an older pi. Both
+  spellings are synthetic, and a child needs no extension file for either,
+  because the child is the same pi.
+- **Extension file** — the file that a launch names to the child with
+  `--extension`. Only a path that is not synthetic can be one.

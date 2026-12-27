@@ -84,7 +84,8 @@ export default function (pi: ExtensionAPI) {
       runsDir: () => runsDir(current),
       // The live tool list of this session. pi narrows it for every child it
       // starts, so it is also the ceiling that the parent of this process
-      // granted. A tool of pi itself carries an angle bracket path here.
+      // granted. A tool that no file provides carries a synthetic path here,
+      // such as `builtin:read`. See the ToolSource type in src/nesting.ts.
       tools: () =>
         pi.getAllTools().map((tool) => ({ name: tool.name, path: tool.sourceInfo.path })),
       // The model of the session now. The user can switch it between two

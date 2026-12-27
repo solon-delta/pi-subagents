@@ -7,8 +7,10 @@ export const LIMIT_VAR = "PI_SUBAGENTS_MAX_DEPTH";
 
 /**
  * One tool of the live tool list of this process, with the file that provides
- * it. pi marks a tool without a file with angle brackets: `<builtin:read>`,
- * `<sdk:name>`, `<inline:name>`.
+ * it. pi gives a tool without a file a synthetic path: `builtin:read` for a
+ * built-in tool, and an angle bracket path such as `<sdk:name>` or
+ * `<inline:name>` for every other kind. An older pi wrote the built-in one as
+ * `<builtin:read>`, so both spellings arrive here.
  */
 export interface ToolSource {
   name: string;
@@ -35,6 +37,24 @@ export interface ChildNesting {
   extensions: string[];
   /** The two values that the child process inherits. */
   env: Record<string, string>;
+}
+
+/** The prefix that pi gives a built-in tool and a built-in extension. */
+const BUILTIN_PREFIX = "builtin:";
+
+/**
+ * True for a path that names no file. It mirrors `isSyntheticPath` of pi,
+ * which pi does not export, so the rule is repeated here: a built-in prefix or
+ * an angle bracket. src/run.ts reads it again before it names a file to the
+ * child.
+ */
+export function isSyntheticPath(path: string): boolean {
+  return path.startsWith(BUILTIN_PREFIX) || path.startsWith("<");
+}
+
+/** True for the path of a built-in tool, in either spelling that pi has used. */
+function isBuiltInPath(path: string): boolean {
+  return path.startsWith(BUILTIN_PREFIX) || path.startsWith(`<${BUILTIN_PREFIX}`);
 }
 
 /** A whole number of zero or more, or the fallback when the text is unusable. */
@@ -107,10 +127,10 @@ export function childNesting(
       continue;
     }
 
-    // pi writes an angle bracket path for a tool that no file provides. Only a
+    // pi writes a synthetic path for a tool that no file provides. Only a
     // built-in one still reaches the child, because the child is the same pi.
-    const synthetic = source.path.startsWith("<");
-    if (synthetic && !source.path.startsWith("<builtin:")) {
+    const synthetic = isSyntheticPath(source.path);
+    if (synthetic && !isBuiltInPath(source.path)) {
       // The child is a new pi process. It reloads an extension from its file,
       // and a tool without a file cannot travel that way.
       throw new Error(
