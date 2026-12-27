@@ -32,14 +32,22 @@ const DEADLINE_MS = 120_000;
 /**
  * The CLI bundle of the pinned pi, or undefined when the package is absent.
  * The bundle runs as plain `node <cli.js>`, so the test needs no pi install.
- * The package exports map hides the bundle, so this resolves the package entry
- * and walks to the bundle next to it. The exports map carries no `require`
- * condition, so the resolver of the import side is the one that answers.
+ * The `bin` field of the package names it, and the exports map hides both that
+ * field and the bundle, so this resolves the package entry and walks up to the
+ * manifest next to it. The exports map carries no `require` condition, so the
+ * resolver of the import side is the one that answers.
  */
 function resolveCli(): string | undefined {
   try {
     const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
-    const cli = join(dirname(entry), "bundle", "cli.js");
+    const root = join(dirname(entry), "..");
+    // SAFETY: the package resolved above is the pi CLI, whose manifest carries
+    // the `pi` bin. A manifest without it gives undefined and skips the test.
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      bin?: { pi?: string };
+    };
+    if (manifest.bin?.pi === undefined) return undefined;
+    const cli = join(root, manifest.bin.pi);
     return existsSync(cli) ? cli : undefined;
   } catch {
     return undefined;
@@ -314,10 +322,15 @@ test(
     const transcript = readTranscript(runDir);
     assert.equal(record.agent, "explorer");
     assert.equal(record.depth, 1);
+    // A child that died on its command line printed nothing, and the reason is
+    // its stderr, which the extension carried into the parent conversation. The
+    // whole conversation goes into the message, so a break names its own cause.
     assert.equal(
       record.status,
       "completed",
-      `the child did not finish:\n${transcript.rows.join("\n")}\n${client.getStderr()}`,
+      `the child did not finish. Child transcript:\n${transcript.rows.join("\n")}\n\n` +
+        `Parent conversation:\n${JSON.stringify(await client.getMessages(), null, 2)}\n\n` +
+        `Parent stderr:\n${client.getStderr()}`,
     );
     assert.match(verdict, /^FINAL token seen: yes/, "the parent never reported the token");
 

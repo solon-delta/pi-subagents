@@ -52,8 +52,8 @@ export function isSyntheticPath(path: string): boolean {
   return path.startsWith(BUILTIN_PREFIX) || path.startsWith("<");
 }
 
-/** True for a built-in tool of pi, in either spelling that pi has used. */
-function isBuiltIn(path: string): boolean {
+/** True for the path of a built-in tool, in either spelling that pi has used. */
+function isBuiltInPath(path: string): boolean {
   return path.startsWith(BUILTIN_PREFIX) || path.startsWith(`<${BUILTIN_PREFIX}`);
 }
 
@@ -130,7 +130,7 @@ export function childNesting(
     // pi writes a synthetic path for a tool that no file provides. Only a
     // built-in one still reaches the child, because the child is the same pi.
     const synthetic = isSyntheticPath(source.path);
-    if (synthetic && !isBuiltIn(source.path)) {
+    if (synthetic && !isBuiltInPath(source.path)) {
       // The child is a new pi process. It reloads an extension from its file,
       // and a tool without a file cannot travel that way.
       throw new Error(
