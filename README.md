@@ -8,7 +8,7 @@ The task runs in a child pi process. The answer arrives in the conversation as a
 - Agents as markdown files, with a tool list and a skill list per agent.
 - A depth limit, and a tool list that never widens down a tree of subagents.
 - A queue, a concurrency limit and a time limit per run.
-- A transcript and a record on disk for every run.
+- A run directory for every run, with the session file of the child and a record.
 - A fleet view and a status line that show the runs of the session.
 
 ## Installation

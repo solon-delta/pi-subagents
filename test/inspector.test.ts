@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+
 import type { AgentEntry } from "../src/agents.ts";
 import {
   agentRows,
@@ -210,7 +212,7 @@ test("elapsed counts to the end, and to now while the run still works", () => {
 
 test("readRuns gives every record its transcript and its elapsed text", () => {
   const dir = mkdtempSync(join(tmpdir(), "inspector-"));
-  const write = (id: string, queuedAt: string, transcript: string | undefined): void => {
+  const write = (id: string, queuedAt: string, said: string | undefined): void => {
     const runDir = join(dir, id);
     mkdirSync(runDir);
     const record = {
@@ -223,16 +225,31 @@ test("readRuns gives every record its transcript and its elapsed text", () => {
       status: "completed",
     };
     writeFileSync(join(runDir, "run.json"), JSON.stringify(record));
-    if (transcript !== undefined) writeFileSync(join(runDir, "transcript.jsonl"), transcript);
+    // The session of the child, written by pi itself. A run whose child said
+    // nothing has no session file at all.
+    if (said === undefined) return;
+    const session = SessionManager.create(runDir, runDir, { id });
+    session.appendMessage({ role: "user", content: "the task", timestamp: Date.now() });
+    session.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: said }],
+      api: "anthropic-messages",
+      provider: "stub",
+      model: "stub-model",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: Date.now(),
+    });
   };
-  const message = (role: string, text: string): string =>
-    JSON.stringify({ type: "message_end", message: { role, content: [{ type: "text", text }] } });
 
-  write(
-    "bbbb",
-    "2026-01-02T00:00:00.000Z",
-    `${message("user", "the task")}\n${message("assistant", "done")}\n`,
-  );
+  write("bbbb", "2026-01-02T00:00:00.000Z", "done");
   write("aaaa", "2026-01-01T00:00:00.000Z", undefined);
 
   const runs = readRuns(dir);

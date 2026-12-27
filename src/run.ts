@@ -1,18 +1,19 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 
 import type { AgentDefinition } from "./agent-file.ts";
 import { type ChildNesting, isSyntheticPath } from "./nesting.ts";
 import { createRunRecord, type RunRecord, type RunStatus } from "./run-record.ts";
-import { createTranscript } from "./transcript.ts";
 
 export type { RunRecord, RunStatus } from "./run-record.ts";
 
 /** How long a stopped child may take to end its own work before SIGKILL. */
 const GRACE_MS = 3_000;
+
+/** The file that keeps the stderr of a child that wrote to it. */
+const STDERR_FILE = "stderr.log";
 
 /** The message that carries a finished run back into the parent conversation. */
 export function resultMessage(record: RunRecord, text: string): string {
@@ -57,7 +58,7 @@ export interface RunOutcome {
  */
 export interface Run {
   id: string;
-  /** Directory with the transcript and the metadata record of this run. */
+  /** Directory with the session file of the child and the record of this run. */
   dir: string;
   /** The status of the run right now. */
   readonly status: RunStatus;
@@ -94,6 +95,12 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  * positional argument that starts with "@" as a file path, and it has no escape
  * for that, so the task goes to the child on stdin.
  *
+ * The child keeps its own session file, in its run directory and under its run
+ * id. A custom session directory makes pi write the file flat, so the name of
+ * the file is `<timestamp>_<run id>.jsonl` and nothing else lands there. The
+ * session of a child therefore stays out of the session group of the working
+ * directory, where `--continue` and the session picker would offer it.
+ *
  * The child is started with "--no-skills", so it sees no skill of the host
  * catalogue. The skills of the agent file reach it in the system prompt.
  *
@@ -107,9 +114,17 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  * tools, extension tools and SDK tools, so an extension that the child loads
  * gives it no tool that the list leaves out.
  */
-function childArguments(options: RunOptions): string[] {
+function childArguments(options: RunOptions, id: string, dir: string): string[] {
   const { agent, nesting } = options;
-  const args = ["--mode", "json", "--print", "--no-skills", "--no-context-files"];
+  const args = [
+    "--print",
+    "--no-skills",
+    "--no-context-files",
+    "--session-dir",
+    dir,
+    "--session-id",
+    id,
+  ];
 
   if (nesting.tools.length === 0) args.push("--no-tools");
   else args.push("--tools", nesting.tools.join(","));
@@ -139,10 +154,13 @@ function childArguments(options: RunOptions): string[] {
  * src/run-record.ts, which every event below reports to.
  */
 export function createRun(options: RunOptions): Run {
-  const args = childArguments(options);
+  // Eight hex characters. The value is the name of the run directory, the id of
+  // the record and the session id of the child, and it satisfies the session id
+  // rules of pi, which ask for an alphanumeric character at both ends.
   const id = randomBytes(4).toString("hex");
   const dir = join(options.runsDir, id);
   mkdirSync(dir, { recursive: true });
+  const args = childArguments(options, id, dir);
 
   const state = createRunRecord(dir, {
     id,
@@ -152,8 +170,9 @@ export function createRun(options: RunOptions): Run {
     removedTools: options.nesting.removed,
   });
   const record = state.record;
-  const transcript = createTranscript(dir);
 
+  /** What the child printed on stdout, and what it printed on stderr. */
+  const output: string[] = [];
   const errors: string[] = [];
   /** The reason of a kill of ours. It replaces the answer of the child. */
   // ponytail: the reason stays in this variable and never reaches run.json, so
@@ -173,10 +192,22 @@ export function createRun(options: RunOptions): Run {
       clearTimeout(timer);
 
       state.close(ok);
+      // The stderr of the child is the whole evidence of a run that died before
+      // its first message, because pi writes no session file for such a run.
+      if (errors.length > 0) writeFileSync(join(dir, STDERR_FILE), errors.join(""));
       // A killed child says why it ended. Its partial answer is not the answer
       // to the task, so the reason replaces it.
-      const text = killedWhy ?? transcript.answer();
-      resolve({ record, message: resultMessage(record, text === "" ? failure : text) });
+      //
+      // The answer of a run is what print mode wrote on stdout, which is the
+      // text of the last message of the child session. A run whose last message
+      // is no assistant message, a run that ends on a tool call for example,
+      // therefore answers nothing. The fleet view still shows the whole run.
+      const text = killedWhy ?? output.join("").trim();
+      // The stderr of the child speaks for a failed run alone. pi writes a
+      // warning there for every new session id, so a run that worked must not
+      // carry that line as its answer.
+      const reason = ok ? "" : failure;
+      resolve({ record, message: resultMessage(record, text === "" ? reason : text) });
     };
   });
 
@@ -231,19 +262,13 @@ export function createRun(options: RunOptions): Run {
 
     spawned.stdout.setEncoding("utf8");
     spawned.stderr.setEncoding("utf8");
+    spawned.stdout.on("data", (chunk: string) => output.push(chunk));
     spawned.stderr.on("data", (chunk: string) => errors.push(chunk));
 
-    const reader = createInterface({ input: spawned.stdout });
-    reader.on("line", (line) => transcript.line(line));
-
-    // The reader flushes a last line without a newline when stdout ends, which
-    // can be after the process itself is gone.
-    const streamEnded = new Promise<void>((ended) => reader.on("close", () => ended()));
-
     spawned.on("error", (error) => finish(false, `The child did not start: ${error.message}`));
-    spawned.on("close", (code) => {
-      streamEnded.then(() => finish(code === 0, errors.join("").trim()));
-    });
+    // The close event arrives once the process is gone and both streams above
+    // are at their end, so every chunk of the child is in hand here.
+    spawned.on("close", (code) => finish(code === 0, errors.join("").trim()));
 
     if (options.timeoutMs > 0) {
       const limit = `${options.timeoutMs / 60_000} minutes`;

@@ -1,120 +1,16 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
-import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
-import { Value } from "typebox/value";
+import { parseSessionEntries, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
-const FILE_NAME = "transcript.jsonl";
+/** The stderr of a child, which the run writes when the child wrote to it. */
+const STDERR_FILE = "stderr.log";
 
-/** A message carries plain text in some turns and a list of parts in others. */
-const PlainContent = Type.String();
+/** The first row of a run whose child never reached its first message. */
+const STDERR_MARKER = "[no session file, stderr follows]";
 
-const PartContent = Type.Array(
-  Type.Object({
-    type: Type.String(),
-    text: Type.Optional(Type.String()),
-    name: Type.Optional(Type.String()),
-  }),
-);
-
-/**
- * One finished message of the child stream. pi emits this event for the task
- * that went in on stdin as well as for every answer, so the task text is in the
- * file and no other place has to keep it.
- */
-const MessageEnd = Type.Object({
-  type: Type.Literal("message_end"),
-  message: Type.Object({
-    role: Type.Union([Type.Literal("assistant"), Type.Literal("user")]),
-    content: Type.Union([PlainContent, PartContent]),
-  }),
-});
-
-/**
- * The message of the child stream, as far as this module models it. pi also
- * sends a bash message and a tool result. Those carry no role of a
- * conversation, so they drop out here and in the schema above.
- */
-type ChildMessage = Extract<
-  Extract<JsonAgentSessionEvent, { type: "message_end" }>["message"],
-  { role: "assistant" | "user" }
->;
-
-/**
- * The schema above stays a runtime check, because the child stream is text
- * that no compiler sees. The two types below tie it to the type of pi all the
- * same. A message of pi that the schema would reject gives `false`, and the
- * constraint of `Holds` then fails the typecheck. Both types carry no value,
- * so nothing of this reaches the running module.
- *
- * The first branch catches an empty `ChildMessage`, because `never` satisfies
- * every constraint. pi renaming a role gives that empty type.
- */
-type ChildMessageFitsSchema = [ChildMessage] extends [never]
-  ? false
-  : ChildMessage extends Static<typeof MessageEnd>["message"]
-    ? true
-    : false;
-type Holds<T extends true> = T;
-type _ChildMessageFits = Holds<ChildMessageFitsSchema>;
-
-/** One message of the stream, after the two content shapes become one. */
-interface Message {
-  role: "assistant" | "user";
-  parts: Static<typeof PartContent>;
-}
-
-/**
- * Read one line of the stream. The two content shapes are settled here, at the
- * boundary, so every reader below sees a list of parts and nothing else.
- */
-function decode(line: string): Message | undefined {
-  let event: unknown;
-  try {
-    event = JSON.parse(line);
-  } catch {
-    return undefined;
-  }
-  if (!Value.Check(MessageEnd, event)) return undefined;
-
-  const content = event.message.content;
-  const parts = Value.Check(PlainContent, content) ? [{ type: "text", text: content }] : content;
-  return { role: event.message.role, parts };
-}
-
-/** The text of one message, with no tool call and no thinking part. */
-function messageText(message: Message): string {
-  return message.parts
-    .filter((part) => part.type === "text")
-    .map((part) => part.text ?? "")
-    .join("");
-}
-
-/**
- * The rows of one message. A tool call gives a row that names the tool, so a
- * run that only works with tools still shows what it does.
- */
-function messageRows(message: Message): string[] {
-  const rows: string[] = [];
-  for (const part of message.parts) {
-    if (part.type === "text") rows.push(...(part.text ?? "").split("\n"));
-    if (part.type === "toolCall") rows.push(`[tool ${part.name ?? "?"}]`);
-  }
-  return rows;
-}
-
-/**
- * The transcript of one run. The file `transcript.jsonl` in the run directory
- * holds every line the child printed, and this module alone writes that file.
- * The module keeps the text of the last assistant message and no other line.
- */
-export interface TranscriptFile {
-  /** One line of the child stream. It goes to the file and to the answer. */
-  line(text: string): void;
-  /** The text of the last assistant message, or the empty text. */
-  answer(): string;
-}
+/** One message of a child session, in the shape that pi writes to its file. */
+type ChildMessage = SessionMessageEntry["message"];
 
 /** The transcript of one run, as a reader sees it. */
 export interface RunTranscript {
@@ -125,26 +21,91 @@ export interface RunTranscript {
 }
 
 /**
- * Read one transcript stream. The first user message is the task, because the
- * launch sends the task and nothing else on stdin. Every later message gives
- * its rows. A line that this module cannot read drops out.
+ * The session file of this run. The run directory is named for the run id, and
+ * the child ran with that id as its session id, so the name of the file ends in
+ * it. The timestamp in front of it needs no glob this way.
  */
-export function parseTranscript(text: string): RunTranscript {
+function sessionFile(dir: string): string | undefined {
+  const suffix = `_${basename(dir)}.jsonl`;
+  try {
+    const name = readdirSync(dir).find((entry) => entry.endsWith(suffix));
+    return name === undefined ? undefined : join(dir, name);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The text of one user message. pi stores the task as plain text or as parts. */
+function taskText(content: Extract<ChildMessage, { role: "user" }>["content"]): string {
+  if (!Array.isArray(content)) return content;
+  return content.map((part) => (part.type === "text" ? part.text : "")).join("");
+}
+
+/**
+ * The rows of one assistant message. A tool call gives a row that names the
+ * tool, so a run that only works with tools still shows what it does. A
+ * thinking part carries no row.
+ */
+function messageRows(message: Extract<ChildMessage, { role: "assistant" }>): string[] {
+  const rows: string[] = [];
+  for (const part of message.content) {
+    if (part.type === "text") rows.push(...part.text.split("\n"));
+    if (part.type === "toolCall") rows.push(`[tool ${part.name}]`);
+  }
+  return rows;
+}
+
+/**
+ * The stderr of a child that left no session file. pi writes the file only once
+ * the session holds a message, so a child that died on its command line has
+ * none, and its stderr is the whole evidence of the run. The marker names the
+ * stream, so a reader knows what is on screen.
+ */
+function stderrTranscript(dir: string): RunTranscript {
+  try {
+    const text = readFileSync(join(dir, STDERR_FILE), "utf8").trimEnd();
+    return { task: "", rows: [STDERR_MARKER, ...text.split("\n")] };
+  } catch {
+    return { task: "", rows: [] };
+  }
+}
+
+/**
+ * Read the session file that the child of one run wrote. The entries come out
+ * in file order, which is the raw history of the child: a projection helper of
+ * pi would apply context edits and hide the messages that a compaction replaced
+ * with its summary, and a human reads the view to see what the child did.
+ *
+ * The first user message is the task, because the launch sends the task and
+ * nothing else on stdin. Every assistant message gives its rows, and a tool
+ * result carries none.
+ */
+export function readTranscript(dir: string): RunTranscript {
+  const file = sessionFile(dir);
+  if (file === undefined) return stderrTranscript(dir);
+
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return { task: "", rows: [] };
+  }
+
   let task = "";
   const rows: string[] = [];
+  for (const entry of parseSessionEntries(text)) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
 
-  for (const raw of text.split("\n")) {
-    const event = decode(raw);
-    if (event === undefined) continue;
-
-    if (event.role === "user") {
+    if (message.role === "user") {
       // A steering message can arrive later. Only the first one is the task.
-      if (task === "") task = messageText(event);
+      if (task === "") task = taskText(message.content);
       continue;
     }
+    if (message.role !== "assistant") continue;
 
     const before = rows.length;
-    rows.push(...messageRows(event));
+    rows.push(...messageRows(message));
     // One blank row between two messages, so the reader sees where one ends.
     if (rows.length > before) rows.push("");
   }
@@ -152,38 +113,4 @@ export function parseTranscript(text: string): RunTranscript {
   // The blank row after the last message carries nothing.
   if (rows.at(-1) === "") rows.pop();
   return { task, rows };
-}
-
-/** Read the transcript of one run directory. A run with no file yet has no row. */
-export function readTranscript(dir: string): RunTranscript {
-  try {
-    return parseTranscript(readFileSync(join(dir, FILE_NAME), "utf8"));
-  } catch {
-    return { task: "", rows: [] };
-  }
-}
-
-/** Truncate the transcript of a run and hand back the writer. */
-export function createTranscript(dir: string): TranscriptFile {
-  const path = join(dir, FILE_NAME);
-  writeFileSync(path, "");
-  let text = "";
-
-  return {
-    line(input) {
-      // The file takes the line before the parser sees it, so a line that this
-      // module cannot read is still on disk.
-      // ponytail: appendFileSync opens, writes and closes the file for every
-      // line. Hold one descriptor with openSync and add a close() when a run
-      // prints enough lines for that to show.
-      appendFileSync(path, `${input}\n`);
-
-      const event = decode(input);
-      // The answer of the run is what the child said. The task that pi echoes
-      // back as a user message is not an answer.
-      if (event === undefined || event.role !== "assistant") return;
-      text = messageText(event);
-    },
-    answer: () => text,
-  };
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -109,11 +109,13 @@ test("a run drives the fake child and reports its answer", async () => {
 
   const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
-    "--mode",
-    "json",
     "--print",
     "--no-skills",
     "--no-context-files",
+    "--session-dir",
+    run.dir,
+    "--session-id",
+    run.id,
     "--tools",
     "read,grep",
     "--model",
@@ -123,9 +125,9 @@ test("a run drives the fake child and reports its answer", async () => {
   ]);
   assert.equal(readFileSync(join(runsDir, "stdin.txt"), "utf8"), "Review the diff");
 
-  const transcript = readFileSync(join(run.dir, "transcript.jsonl"), "utf8").trim().split("\n");
-  assert.equal(transcript.length, 4);
-  assert.equal(JSON.parse(transcript[0]).type, "session");
+  // The child of this test writes no session file, and it wrote no stderr, so
+  // the record is the only file of the run.
+  assert.deepEqual(readdirSync(run.dir), ["run.json"]);
 
   const record = JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8"));
   assert.equal(record.agent, "reviewer");
@@ -179,11 +181,13 @@ test("an append agent without tools gets the append flag and --no-tools", async 
 
   const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
-    "--mode",
-    "json",
     "--print",
     "--no-skills",
     "--no-context-files",
+    "--session-dir",
+    run.dir,
+    "--session-id",
+    run.id,
     "--no-tools",
     "--append-system-prompt",
     "",
@@ -205,11 +209,13 @@ test("a tool name of this extension puts the extension file on the command line"
 
   const argv = acceptedArgv(runsDir);
   assert.deepEqual(argv, [
-    "--mode",
-    "json",
     "--print",
     "--no-skills",
     "--no-context-files",
+    "--session-dir",
+    run.dir,
+    "--session-id",
+    run.id,
     "--tools",
     "read,subagent,subagent_stop",
     "--extension",
@@ -269,7 +275,33 @@ test("the skill block goes to the child after the body of the agent file", async
   );
 });
 
-test("a non-zero exit fails the run and keeps the transcript", async () => {
+test("a run that printed no answer carries no text and keeps its stderr apart", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
+
+  const run = createRun({
+    ...rootLaunch({ ...agent, model: undefined }),
+    task: "Review the diff",
+    cwd: runsDir,
+    runsDir,
+    env: {
+      ...environment(runsDir, "0"),
+      // A run that ends on a tool call prints nothing in print mode.
+      FAKE_PI_ANSWER: "",
+      FAKE_PI_STDERR: "Warning: no session of that id yet\n",
+    },
+    timeoutMs: 0,
+  });
+  const outcome = await runStarted(run);
+
+  assert.equal(outcome.record.status, "completed");
+  assert.equal(outcome.message, `Subagent "reviewer" (run ${run.id}) completed.`);
+  assert.equal(
+    readFileSync(join(run.dir, "stderr.log"), "utf8"),
+    "Warning: no session of that id yet\n",
+  );
+});
+
+test("a non-zero exit fails the run and keeps the stderr of the child", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
@@ -285,7 +317,11 @@ test("a non-zero exit fails the run and keeps the transcript", async () => {
   assert.equal(outcome.record.status, "failed");
   assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).model, null);
   assert.match(outcome.message, /failed/);
-  assert.ok(readFileSync(join(run.dir, "transcript.jsonl"), "utf8").length > 0);
+  assert.equal(
+    readFileSync(join(run.dir, "stderr.log"), "utf8"),
+    "the fake child failed\n",
+    "the stderr of the child was dropped",
+  );
   assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).status, "failed");
 });
 

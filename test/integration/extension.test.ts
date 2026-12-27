@@ -301,7 +301,6 @@ test("the run directory sits under the session directory of the session manager"
   const { runId } = await callSubagent(runner, "Find the entry point");
 
   const dir = runDir(runId);
-  assert.ok(existsSync(join(dir, "transcript.jsonl")), `no transcript under ${dir}`);
   assert.ok(existsSync(join(dir, "run.json")), `no metadata record under ${dir}`);
 });
 

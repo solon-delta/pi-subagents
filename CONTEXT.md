@@ -27,7 +27,26 @@ A child run starts on one model. Four terms name the values that decide it.
   when it starts with `--no-session`, and `getSessionDir()` gives the empty
   string there. `runsDir` in `index.ts` reports `undefined` for it, and the
   dispatcher refuses every launch of such a session, because a run has nowhere
-  to keep its transcript and its record.
+  to keep its files.
+
+## The files of a run
+
+- **Run directory** — the directory of one run, named for the run id, under
+  `<session dir>/subagents/<session id>/`. It holds every file of the run, and
+  it is the session directory of the child as well, so a run of a grandchild
+  lands under it.
+- **Child session file** — the pi session file of the child, written by the
+  child itself into its run directory. The launch names the directory with
+  `--session-dir` and the run id with `--session-id`, so the name of the file is
+  `<timestamp>_<run id>.jsonl`. `readTranscript` in `src/transcript.ts` reads it,
+  and no code of this extension writes it. See
+  [ADR 0002](docs/adr/0002-the-child-owns-its-session-log.md).
+- **Run record** — `run.json` in the run directory, written by
+  `src/run-record.ts`. It carries the agent, the model, the depth, the removed
+  tools, the three timestamps and the status.
+- **Stderr log** — `stderr.log` in the run directory, written when the child
+  wrote to stderr. It is the whole evidence of a child that died before its
+  first message, because pi writes no session file for such a run.
 
 ## The path of a tool
 
