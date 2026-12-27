@@ -6,14 +6,12 @@ import { join } from "node:path";
 import type { AgentDefinition } from "./agent-file.ts";
 import { type ChildNesting, isSyntheticPath } from "./nesting.ts";
 import { createRunRecord, type RunRecord, type RunStatus } from "./run-record.ts";
+import { STDERR_FILE } from "./transcript.ts";
 
 export type { RunRecord, RunStatus } from "./run-record.ts";
 
 /** How long a stopped child may take to end its own work before SIGKILL. */
 const GRACE_MS = 3_000;
-
-/** The file that keeps the stderr of a child that wrote to it. */
-const STDERR_FILE = "stderr.log";
 
 /** The message that carries a finished run back into the parent conversation. */
 export function resultMessage(record: RunRecord, text: string): string {
@@ -171,8 +169,9 @@ export function createRun(options: RunOptions): Run {
   });
   const record = state.record;
 
-  /** What the child printed on stdout, and what it printed on stderr. */
+  /** What the child printed on stdout. In print mode that is its answer. */
   const output: string[] = [];
+  /** What the child printed on stderr. */
   const errors: string[] = [];
   /** The reason of a kill of ours. It replaces the answer of the child. */
   // ponytail: the reason stays in this variable and never reaches run.json, so
@@ -205,9 +204,11 @@ export function createRun(options: RunOptions): Run {
       const text = killedWhy ?? output.join("").trim();
       // The stderr of the child speaks for a failed run alone. pi writes a
       // warning there for every new session id, so a run that worked must not
-      // carry that line as its answer.
+      // carry that line as its answer. A failed run keeps both its text and its
+      // stderr: a truncated answer arrives with its note on stderr.
       const reason = ok ? "" : failure;
-      resolve({ record, message: resultMessage(record, text === "" ? reason : text) });
+      const parts = [text, reason].filter((part) => part !== "");
+      resolve({ record, message: resultMessage(record, parts.join("\n\n")) });
     };
   });
 

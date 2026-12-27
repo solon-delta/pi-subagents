@@ -317,6 +317,10 @@ test("a non-zero exit fails the run and keeps the stderr of the child", async ()
   assert.equal(outcome.record.status, "failed");
   assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).model, null);
   assert.match(outcome.message, /failed/);
+  // The child printed an answer and then failed. A truncated answer of the real
+  // pi arrives that way, with its note on stderr, so the message keeps both.
+  assert.match(outcome.message, /The task is done\./);
+  assert.match(outcome.message, /the fake child failed/);
   assert.equal(
     readFileSync(join(run.dir, "stderr.log"), "utf8"),
     "the fake child failed\n",

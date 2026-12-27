@@ -49,7 +49,7 @@ of the main agent ends.
 ## Run state on disk
 
 Each run gets a directory under the session directory:
-`<session dir>/subagents/<session id>/<run id>/`. It holds three files.
+`<session dir>/subagents/<session id>/<run id>/`. It holds up to three files.
 
 - `<timestamp>_<run id>.jsonl`, the pi session file of the child. The child
   writes it, because the launch names the run directory with `--session-dir` and

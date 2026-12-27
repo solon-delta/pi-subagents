@@ -45,8 +45,14 @@ A child run starts on one model. Four terms name the values that decide it.
   `src/run-record.ts`. It carries the agent, the model, the depth, the removed
   tools, the three timestamps and the status.
 - **Stderr log** — `stderr.log` in the run directory, written when the child
-  wrote to stderr. It is the whole evidence of a child that died before its
-  first message, because pi writes no session file for such a run.
+  wrote to stderr. pi warns there about a session id that it has not seen, so
+  most runs of a child hold this file. It is the whole evidence of a child that
+  died before its first message, because pi writes no session file for such a
+  run.
+- **Transcript** — the task of a run and the rows that the fleet view shows for
+  it. `readTranscript` builds it from the child session file, or from the stderr
+  log when the run has no session file. It is a view of those files and no file
+  of its own.
 
 ## The path of a tool
 

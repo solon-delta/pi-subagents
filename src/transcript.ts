@@ -3,8 +3,11 @@ import { basename, join } from "node:path";
 
 import { parseSessionEntries, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
-/** The stderr of a child, which the run writes when the child wrote to it. */
-const STDERR_FILE = "stderr.log";
+/**
+ * The stderr of a child, which src/run.ts writes when the child wrote to it.
+ * The writer takes the name from here, so one module names the file.
+ */
+export const STDERR_FILE = "stderr.log";
 
 /** The first row of a run whose child never reached its first message. */
 const STDERR_MARKER = "[no session file, stderr follows]";

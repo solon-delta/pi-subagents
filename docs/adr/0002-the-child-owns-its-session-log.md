@@ -45,10 +45,12 @@ Two of them look like a bug in the code, and both are accepted.
   leaves none. The run keeps `stderr.log` for that case, and `readTranscript`
   shows its lines behind a marker row when no session file is there.
 
-A third consequence is visible on every run: pi warns on stderr that no session
-of the given id exists yet, so every run directory holds a `stderr.log` with
-that one line. The stderr of a child reaches the parent conversation for a
-failed run alone, so the warning never reads as the answer of a run.
+A third consequence is visible on every run that starts a child: pi warns on
+stderr that no session of the given id exists yet, so the run directory holds a
+`stderr.log` with that one line. The stderr of a child reaches the parent
+conversation for a failed run alone, so the warning never reads as the answer of
+a run. A failed run carries its stderr after its text, so a truncated answer
+arrives with the note that names it.
 
 Run directories of version 1.2.0 hold a `transcript.jsonl` that the new reader
 ignores, so a user who resumes such a session sees an empty pane for those runs.
