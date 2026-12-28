@@ -117,7 +117,6 @@ function childArguments(options: RunOptions, id: string, dir: string): string[] 
   const args = [
     "--print",
     "--no-skills",
-    "--no-context-files",
     "--session-dir",
     dir,
     "--session-id",

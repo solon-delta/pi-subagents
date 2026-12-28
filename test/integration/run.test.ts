@@ -111,7 +111,6 @@ test("a run drives the fake child and reports its answer", async () => {
   assert.deepEqual(argv, [
     "--print",
     "--no-skills",
-    "--no-context-files",
     "--session-dir",
     run.dir,
     "--session-id",
@@ -183,7 +182,6 @@ test("an append agent without tools gets the append flag and --no-tools", async 
   assert.deepEqual(argv, [
     "--print",
     "--no-skills",
-    "--no-context-files",
     "--session-dir",
     run.dir,
     "--session-id",
@@ -211,7 +209,6 @@ test("a tool name of this extension puts the extension file on the command line"
   assert.deepEqual(argv, [
     "--print",
     "--no-skills",
-    "--no-context-files",
     "--session-dir",
     run.dir,
     "--session-id",
