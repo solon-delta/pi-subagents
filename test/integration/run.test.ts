@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,35 +9,32 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "@earendil-works/pi-coding-agent";
 
 import type { AgentDefinition } from "../../src/agent-file.ts";
-import { type ChildNesting, childNesting, type ToolSource } from "../../src/nesting.ts";
+import { childToolList, type ToolSource } from "../../src/child-tools.ts";
 import { createRun, type Run, type RunOutcome } from "../../src/run.ts";
 
 interface AgentLaunch {
   agent: AgentDefinition;
   model: string | undefined;
-  nesting: ChildNesting;
+  tools: string[];
   skillsBlock: string;
 }
-
-/** The extension file of this package, which backs the two subagent tools. */
-const self = fileURLToPath(new URL("../../index.ts", import.meta.url));
 
 /** The live tool list of a session that loaded this extension. */
 const SESSION_TOOLS: ToolSource[] = [
   { name: "read", path: "<builtin:read>" },
   { name: "grep", path: "<builtin:grep>" },
-  { name: "subagent", path: self },
-  { name: "subagent_stop", path: self },
+  { name: "subagent", path: "builtin:subagent" },
+  { name: "subagent_stop", path: "builtin:subagent_stop" },
 ];
 
-/** A root launch of one agent: depth one, every tool of the file. */
-function rootLaunch(agent: AgentDefinition): AgentLaunch {
+/** A launch of one agent, with every tool of the file granted. */
+function launch(agent: AgentDefinition): AgentLaunch {
   return {
     agent,
     // The dispatcher resolves the model against the session. These tests drive
     // the run alone, so the agent file value reaches the child as it stands.
     model: agent.model,
-    nesting: childNesting({ depth: 0, limit: 3 }, agent, SESSION_TOOLS),
+    tools: agent.tools,
     skillsBlock: "",
   };
 }
@@ -54,7 +51,7 @@ const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
  * The command line of the child, checked against the parser of pi. pi keeps an
  * unknown flag for an extension instead of failing, so a flag that pi dropped
  * shows up in `unknownFlags`. The parser reads the line and stops, so it says
- * nothing about a tool name or an extension file.
+ * nothing about a tool name.
  */
 function acceptedArgv(runsDir: string): string[] {
   const argv: string[] = JSON.parse(readFileSync(join(runsDir, "argv.json"), "utf8"));
@@ -75,7 +72,6 @@ const agent: AgentDefinition = {
   tools: ["read", "grep"],
   skills: [],
   model: "anthropic/claude-sonnet-5",
-  maxDepth: undefined,
   systemPromptMode: "replace",
   systemPrompt: "You review code.",
   file: "/agents/reviewer.md",
@@ -96,7 +92,7 @@ test("a run drives the fake child and reports its answer", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch(agent),
     task: "Review the diff",
     cwd: runsDir,
     runsDir,
@@ -112,7 +108,7 @@ test("a run drives the fake child and reports its answer", async () => {
     "--print",
     "--no-skills",
     "--session-dir",
-    run.dir,
+    runsDir,
     "--session-id",
     run.id,
     "--tools",
@@ -124,28 +120,46 @@ test("a run drives the fake child and reports its answer", async () => {
   ]);
   assert.equal(readFileSync(join(runsDir, "stdin.txt"), "utf8"), "Review the diff");
 
-  // The child of this test writes no session file, and it wrote no stderr, so
-  // the record is the only file of the run.
-  assert.deepEqual(readdirSync(run.dir), ["run.json"]);
-
-  const record = JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8"));
-  assert.equal(record.agent, "reviewer");
-  assert.equal(record.model, "anthropic/claude-sonnet-5");
-  assert.equal(record.status, "completed");
-  assert.ok(record.startedAt.length > 0);
-  assert.ok(record.endedAt.length > 0);
+  // The sidecar always lands, even when the child wrote no stderr, and no
+  // record file is written anywhere. The child of this test writes no session
+  // file, so the run leaves exactly one file of its own.
+  assert.equal(readFileSync(join(runsDir, `${run.id}.stderr.log`), "utf8"), "");
+  assert.ok(!readdirSync(runsDir).includes("run.json"));
 
   assert.equal(outcome.record.status, "completed");
+  assert.equal(outcome.record.agent, "reviewer");
+  assert.equal(outcome.record.model, "anthropic/claude-sonnet-5");
+  assert.ok(outcome.record.startedAt !== undefined);
+  assert.ok(outcome.record.endedAt !== undefined);
+
   assert.match(outcome.message, /reviewer/);
   assert.match(outcome.message, new RegExp(run.id));
   assert.match(outcome.message, /The task is done\./);
+});
+
+test("the child carries the extension child marker", async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
+  const envOut = join(runsDir, "env.json");
+
+  const run = createRun({
+    ...launch({ ...agent, model: undefined }),
+    task: "task",
+    cwd: runsDir,
+    runsDir,
+    env: { ...environment(runsDir, "0"), FAKE_PI_ENV_OUT: envOut },
+    timeoutMs: 0,
+  });
+  await runStarted(run);
+
+  const childEnv: Record<string, string> = JSON.parse(readFileSync(envOut, "utf8"));
+  assert.equal(childEnv.PI_SUBAGENTS_CHILD, "1");
 });
 
 test("a task that starts with @ reaches the child unchanged", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch({ ...agent, tools: ["read"] }),
     task: "@types migration",
     cwd: runsDir,
     runsDir,
@@ -163,7 +177,7 @@ test("an append agent without tools gets the append flag and --no-tools", async 
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch({
+    ...launch({
       ...agent,
       tools: [],
       model: undefined,
@@ -183,7 +197,7 @@ test("an append agent without tools gets the append flag and --no-tools", async 
     "--print",
     "--no-skills",
     "--session-dir",
-    run.dir,
+    runsDir,
     "--session-id",
     run.id,
     "--no-tools",
@@ -192,49 +206,15 @@ test("an append agent without tools gets the append flag and --no-tools", async 
   ]);
 });
 
-test("a tool name of this extension puts the extension file on the command line", async () => {
+test("the command line is the second gate against a subagent tool", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch({ ...agent, tools: ["read", "subagent", "subagent_stop"], model: undefined }),
-    task: "Split the work",
-    cwd: runsDir,
-    runsDir,
-    env: environment(runsDir, "0"),
-    timeoutMs: 0,
-  });
-  await runStarted(run);
-
-  const argv = acceptedArgv(runsDir);
-  assert.deepEqual(argv, [
-    "--print",
-    "--no-skills",
-    "--session-dir",
-    run.dir,
-    "--session-id",
-    run.id,
-    "--tools",
-    "read,subagent,subagent_stop",
-    "--extension",
-    self,
-    "--system-prompt",
-    "You review code.",
-  ]);
-});
-
-test("a synthetic path never reaches the command line as an extension file", async () => {
-  const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
-  const launch = rootLaunch({ ...agent, tools: ["read"], model: undefined });
-
-  const run = createRun({
-    ...launch,
-    // The classification of src/nesting.ts keeps these out already. The run
+    // The grant of src/child-tools.ts refuses these names already. The run
     // module is the second gate, so this list names what a slip there would
-    // hand over: a built-in path in both spellings, and an SDK path.
-    nesting: {
-      ...launch.nesting,
-      extensions: ["builtin:read", "<builtin:read>", "<sdk:ask>", self],
-    },
+    // hand over.
+    ...launch({ ...agent, tools: ["read"], model: undefined }),
+    tools: ["read", "subagent", "subagent_stop"],
     task: "Read the file",
     cwd: runsDir,
     runsDir,
@@ -244,9 +224,14 @@ test("a synthetic path never reaches the command line as an extension file", asy
   await runStarted(run);
 
   const argv = acceptedArgv(runsDir);
-  assert.deepEqual(
-    argv.filter((_, index) => argv[index - 1] === "--extension"),
-    [self],
+  assert.equal(argv[argv.indexOf("--tools") + 1], "read");
+  assert.ok(!argv.includes("--extension"), "no extension file travels to the child");
+});
+
+test("the child grant refuses an agent file that names a subagent tool", () => {
+  assert.throws(
+    () => childToolList({ ...agent, tools: ["read", "subagent"] }, SESSION_TOOLS),
+    /reviewer.*subagent/s,
   );
 });
 
@@ -254,7 +239,7 @@ test("the skill block goes to the child after the body of the agent file", async
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch({ ...agent, model: undefined }),
+    ...launch({ ...agent, model: undefined }),
     skillsBlock: "\n\n<available_skills>review</available_skills>",
     task: "Review the diff",
     cwd: runsDir,
@@ -276,7 +261,7 @@ test("a run that printed no answer carries no text and keeps its stderr apart", 
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch({ ...agent, model: undefined }),
+    ...launch({ ...agent, model: undefined }),
     task: "Review the diff",
     cwd: runsDir,
     runsDir,
@@ -293,7 +278,7 @@ test("a run that printed no answer carries no text and keeps its stderr apart", 
   assert.equal(outcome.record.status, "completed");
   assert.equal(outcome.message, `Subagent "reviewer" (run ${run.id}) completed.`);
   assert.equal(
-    readFileSync(join(run.dir, "stderr.log"), "utf8"),
+    readFileSync(join(runsDir, `${run.id}.stderr.log`), "utf8"),
     "Warning: no session of that id yet\n",
   );
 });
@@ -302,7 +287,7 @@ test("a non-zero exit fails the run and keeps the stderr of the child", async ()
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch({ ...agent, model: undefined }),
+    ...launch({ ...agent, model: undefined }),
     task: "Review the diff",
     cwd: runsDir,
     runsDir,
@@ -312,25 +297,24 @@ test("a non-zero exit fails the run and keeps the stderr of the child", async ()
   const outcome = await runStarted(run);
 
   assert.equal(outcome.record.status, "failed");
-  assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).model, null);
   assert.match(outcome.message, /failed/);
   // The child printed an answer and then failed. A truncated answer of the real
   // pi arrives that way, with its note on stderr, so the message keeps both.
   assert.match(outcome.message, /The task is done\./);
   assert.match(outcome.message, /the fake child failed/);
   assert.equal(
-    readFileSync(join(run.dir, "stderr.log"), "utf8"),
+    readFileSync(join(runsDir, `${run.id}.stderr.log`), "utf8"),
     "the fake child failed\n",
     "the stderr of the child was dropped",
   );
-  assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).status, "failed");
+  assert.equal(outcome.record.status, "failed");
 });
 
 test("a missing executable fails the run", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch(agent),
     task: "task",
     cwd: runsDir,
     runsDir,
@@ -343,23 +327,20 @@ test("a missing executable fails the run", async () => {
   assert.match(outcome.message, /did not start/);
 
   // The failed spawn emits "error" and then "close", so both handlers reach the
-  // finish function. Only the first one may finish the run. Both calls stamp
-  // the same millisecond, so the record alone cannot show a second call. The
-  // deleted file can: a second call writes it again.
+  // finish function. Only the first one may finish the run. The close call
+  // finds the end time and leaves the record alone.
   const delivered = { ...outcome.record };
-  unlinkSync(join(run.dir, "run.json"));
   await setTimeout(50);
 
-  assert.ok(!existsSync(join(run.dir, "run.json")), "the run was finished twice");
-  assert.deepEqual(outcome.record, delivered);
+  assert.deepEqual(outcome.record, delivered, "the run was finished twice");
 });
 
-test("a stopped child gets SIGTERM, so it can clean up below itself", async () => {
+test("a stopped child gets SIGTERM, so it can end its own work", async () => {
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
   const signalFile = join(runsDir, "signal.txt");
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch(agent),
     task: "task",
     cwd: runsDir,
     runsDir,
@@ -387,7 +368,7 @@ test("a child that ignores SIGTERM takes SIGKILL after the grace time", async ()
   const signalFile = join(runsDir, "signal.txt");
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch(agent),
     task: "task",
     cwd: runsDir,
     runsDir,
@@ -418,7 +399,7 @@ test("a run that is stopped before it starts ends without a child", async () => 
   const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 
   const run = createRun({
-    ...rootLaunch(agent),
+    ...launch(agent),
     task: "task",
     cwd: runsDir,
     runsDir,
@@ -437,6 +418,5 @@ test("a run that is stopped before it starts ends without a child", async () => 
   assert.equal(outcome.record.status, "stopped");
   assert.equal(outcome.record.startedAt, undefined);
   assert.match(outcome.message, /stopped before it finished/);
-  assert.equal(JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).status, "stopped");
   assert.ok(!existsSync(join(runsDir, "argv.json")), "no child ran");
 });

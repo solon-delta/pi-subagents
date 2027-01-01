@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { AgentDefinition } from "../../src/agent-file.ts";
-import { childNesting } from "../../src/nesting.ts";
 import { createRunQueue } from "../../src/queue.ts";
 import { createRun, type Run, type RunOutcome } from "../../src/run.ts";
 
@@ -24,7 +23,6 @@ const agent: AgentDefinition = {
   tools: [],
   skills: [],
   model: undefined,
-  maxDepth: undefined,
   systemPromptMode: "replace",
   systemPrompt: "You explore.",
   file: "/agents/explorer.md",
@@ -55,7 +53,7 @@ test("no more children run together than the limit allows", async () => {
     const run = createRun({
       agent,
       model: undefined,
-      nesting: childNesting({ depth: 0, limit: 3 }, agent, []),
+      tools: [],
       skillsBlock: "",
       task: `task ${index}`,
       cwd: runsDir,
@@ -69,10 +67,9 @@ test("no more children run together than the limit allows", async () => {
       }),
     );
 
-    // The record on disk is the only place a waiting run is visible.
-    const status = JSON.parse(readFileSync(join(run.dir, "run.json"), "utf8")).status;
-    assert.equal(status, index < 2 ? "running" : "queued");
-    if (status === "queued") queued.push(run.id);
+    // The in-memory status is the only place a waiting run is visible.
+    assert.equal(run.status, index < 2 ? "running" : "queued");
+    if (run.status === "queued") queued.push(run.id);
   }
 
   assert.deepEqual(queued.length, 4, "four of the six runs wait");

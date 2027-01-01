@@ -10,7 +10,6 @@ description: Reads a codebase and answers a question about it.
 tools: [read, grep, find, ls]
 skills: [code-review]
 model: anthropic/claude-sonnet-5
-maxDepth: 2
 systemPromptMode: replace
 ---
 
@@ -26,7 +25,6 @@ You explore a codebase and answer one question about it.
 | `tools`            | yes      | Tool names the child may call. An empty list gives no tool  |
 | `skills`           | no       | Skill names the child receives. Absent names no skill       |
 | `model`            | no       | Model of the child. A full `provider/id` reference          |
-| `maxDepth`         | no       | Depth limit below this agent. A whole number of one or more |
 | `systemPromptMode` | no       | `replace` by default, or `append`                           |
 
 A file without a `tools` key fails the launch. `replace` uses the body as the
@@ -47,8 +45,8 @@ A `model` key takes a full `provider/id` reference, such as
 model carries it, and the child then runs the full reference of that model. Any
 other value, including a partial name and a model without working auth, falls
 back to the model of your session. The tool result then names both the model the
-file asked for and the model the run uses, so a wrong reference never fails the
-start of a child. `run.json` records the model the child ran.
+file asked for and the model the run uses. The run map keeps the model the
+child ran.
 
 A child does load the extensions of the host, so an extension that changes how
 an agent works changes the child too. Its tools stay bound by the `tools` key,
@@ -94,19 +92,16 @@ The subagent tool starts one of them by name and gives it the task text.
 
 The `<name>` and the `<description>` come from the frontmatter. The `<tools>`
 element holds the effective list of the agent: the frontmatter list, plus the
-`read` tool of an agent that names a skill, minus every name that the live tool
-list of your session does not carry. A `<skills>` element holds the frontmatter
-names, and an agent without a skill has no such element.
+`read` tool of an agent that names a skill. A `<skills>` element holds the
+frontmatter names, and an agent without a skill has no such element.
 
 The block lists only the agents that can start now. An agent whose file fails to
 parse is left out, and so is an agent that this process may not grant. Use
 `/subagent-agents` to see those agents with the error of each one.
 
-A process at its depth limit can start nothing. It gets one sentence about the
-limit instead of the block. An ephemeral session, which pi starts with
-`--no-session`, can start nothing either, and it gets one sentence about the
-missing session file.
-See [settings](settings.md).
+An ephemeral session, which pi starts with
+`--no-session`, can start nothing, and it gets one sentence about the missing
+session file instead of the block. See [settings](settings.md).
 
 The block goes into the system prompt of the turn alone. Nothing of it is stored
 in your transcript.
@@ -114,20 +109,26 @@ in your transcript.
 ## Tool names
 
 A `tools` entry is a plain tool name, never a path. Any tool of your session
-works: a pi built-in such as `read` or `bash`, a tool of this package such as
-`subagent`, and a tool of any other extension that your session loaded.
+works: a pi built-in such as `read` or `bash`, and a tool of any other
+extension that your session loaded. The two tools of this package, `subagent`
+and `subagent_stop`, never reach a child: an agent file that names either one
+fails the launch with an error that names the agent and the tool.
 
 Every launch reads the live tool list of the session and looks the named tools
 up in it. A built-in tool needs nothing more, because the child is the same pi
-binary. A tool of an extension travels as the file that the list names, so the
-tool reaches the child even when extension discovery does not find that file.
-Two names from the same file load it once, and a file that discovery also finds
-loads once.
+binary. A tool of another extension reaches the child through the extension
+discovery of pi, because the child loads the extensions of the host. The
+`--tools` allowlist of the child then binds it, whatever the source of a tool.
 
 A name that no tool of your session carries fails the launch with an error that
 names the tool and the agent, so a typo never gives you a weaker agent in
 silence. A tool without a file, such as an SDK tool or an inline tool, fails the
 launch too, because a new process cannot load it.
+
+Only the top-level pi session can start subagents. Every child is spawned with
+the environment variable `PI_SUBAGENTS_CHILD=1`, and a copy of this extension
+that discovery loads inside a child registers nothing. See
+[ADR 0003](adr/0003-remove-nesting.md).
 
 ## Skills
 
@@ -162,34 +163,3 @@ refused rather than started with instructions the child could not open.
 A skill name that no root carries fails the launch with an error that names the
 skill and the agent, so an agent never runs without the instructions it needs.
 The four roots are read once per session, with the agent roots above.
-
-## Nesting
-
-An agent whose `tools` list holds `subagent` can split its own task. Two guards
-bound the tree of processes.
-
-The first guard is the depth. A session that you start has depth zero, its
-subagent has depth one, and every level adds one. A launch at or above the limit
-is refused before the process starts, and the message names the depth and the
-limit. The limit comes from the environment of the process, then from
-`maxDepth` in the settings, then from a default of three. An agent file with a
-`maxDepth` key lowers the limit for the tree below it. A larger value is
-ignored, so one agent file cannot defeat your setting.
-
-The second guard is the tool list of the process. A child is started with the
-`--tools` list of its agent file, so pi gives that child exactly those tools and
-nothing else. Its own live tool list is therefore the set of tools it may pass
-on. Every launch intersects the agent tool list with that live list. An agent
-restricted to reading cannot give its own child a shell, whatever the agent file
-of that child says.
-
-A missing name means two different things by depth. Your own session sees every
-tool you have, so a name it does not carry is a typo and fails the launch. Below
-that, a missing name is a tool that the parent lost. It is removed from the
-launch instead of failing it: the
-tool answer names the removed tools, and `run.json` records them.
-
-Two environment values carry the depth guard to a child: `PI_SUBAGENTS_DEPTH`
-and `PI_SUBAGENTS_MAX_DEPTH`. A process that clears them looks like a root
-process to the extension, so the guards bound an agent that follows the rules.
-They are not a sandbox around an agent with a shell.

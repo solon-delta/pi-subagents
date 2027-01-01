@@ -1,7 +1,5 @@
-import { join } from "node:path";
-
 import type { AgentEntry } from "./agents.ts";
-import { readRunRecords, type RunStatus } from "./run-record.ts";
+import type { RunRecord, RunStatus } from "./run.ts";
 import { readTranscript } from "./transcript.ts";
 
 /**
@@ -61,18 +59,17 @@ export function elapsedText(
 }
 
 /**
- * Read every run of a runs directory, oldest first. The record and its order
- * come from src/run-record.ts, and this function adds what only the screen
+ * Read the runs of the session map, in the order they were made. The record
+ * comes from the dispatcher, and this function adds what only the screen
  * needs: the transcript and the elapsed text. The read happens once per call:
  * the view reloads on a key and follows no child.
  */
-export function readRuns(runsDir: string): InspectorRun[] {
+export function readRuns(records: RunRecord[]): InspectorRun[] {
   const now = Date.now();
 
-  return readRunRecords(runsDir).map((record) => {
-    // The run directory carries the run id as its name. createRun in
-    // src/run.ts builds the two from the same value.
-    const transcript = readTranscript(join(runsDir, record.id));
+  return records.map((record) => {
+    // The transcript lives flat in the runs directory of the record.
+    const transcript = readTranscript(record.dir, record.id);
     return {
       id: record.id,
       agent: record.agent,
@@ -385,19 +382,20 @@ export interface View {
 }
 
 /**
- * The run inspector. It reads the runs directory now, and again on a reload
- * key. It never follows a running child on a timer.
+ * The run inspector. The load function reads the run map of the session now,
+ * and again on a reload key. It never follows a running child on a timer, and a
+ * restart clears the map, so the view starts empty in a new session.
  *
  * The stop function is the stop path of the session dispatcher. A session that
  * has launched nothing has no dispatcher and no run, so the list is empty and
  * the `s` key finds nothing to stop.
  */
-export function inspectorView(runsDir: string, stop: (runId: string) => void): View {
-  let state: InspectorState = { runs: readRuns(runsDir), selected: 0, focus: "runs", scroll: 0 };
+export function inspectorView(load: () => InspectorRun[], stop: (runId: string) => void): View {
+  let state: InspectorState = { runs: load(), selected: 0, focus: "runs", scroll: 0 };
 
-  /** Read the files again and keep the selection inside the new list. */
+  /** Read the runs again and keep the selection inside the new list. */
   const reload = (): void => {
-    const runs = readRuns(runsDir);
+    const runs = load();
     state = { ...state, runs, selected: clamp(state.selected, runs.length) };
   };
 

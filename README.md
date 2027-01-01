@@ -6,9 +6,8 @@ The task runs in a child pi process. The answer arrives in the conversation as a
 ## Features
 
 - Agents as markdown files, with a tool list and a skill list per agent.
-- A depth limit, and a tool list that never widens down a tree of subagents.
 - A queue, a concurrency limit and a time limit per run.
-- A run directory for every run, with the session file of the child and a record.
+- Flat run files per session: the child session file and a stderr sidecar.
 - A fleet view and a status line that show the runs of the session.
 
 ## Installation
@@ -18,7 +17,7 @@ Either copy the files of this project to the extensions folder, or add it as a s
 
 ## Documentation
 
-- [Agents](docs/agents.md): agent files, tool names, skills and nesting.
+- [Agents](docs/agents.md): agent files, tool names and skills.
 - [Settings](docs/settings.md): the two JSON files, the keys, the run state and
   the environment values.
 - [Commands](docs/commands.md): the two tools, the three slash commands and the

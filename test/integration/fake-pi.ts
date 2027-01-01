@@ -20,7 +20,7 @@ await setTimeout(Number(process.env.FAKE_PI_HOLD_MS ?? "0"));
 const argvOut = process.env.FAKE_PI_ARGV_OUT;
 if (argvOut !== undefined) writeFileSync(argvOut, JSON.stringify(process.argv.slice(2)));
 
-// The nesting test reads the depth and the limit from here.
+// The child marker test reads the environment of the child from here.
 const envOut = process.env.FAKE_PI_ENV_OUT;
 if (envOut !== undefined) writeFileSync(envOut, JSON.stringify(process.env));
 

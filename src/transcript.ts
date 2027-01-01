@@ -1,13 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { parseSessionEntries, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
 /**
- * The stderr of a child, which src/run.ts writes when the child wrote to it.
- * The writer takes the name from here, so one module names the file.
+ * The stem that follows the run id of a run's files. The child session file is
+ * `<timestamp>_<run id>.jsonl`, and the stderr sidecar is `<run id>.stderr.log`,
+ * both flat in the runs directory. src/run.ts writes the sidecar and takes the
+ * name from here, so one module names the file.
  */
-export const STDERR_FILE = "stderr.log";
+export const STDERR_SUFFIX = ".stderr.log";
 
 /** The first row of a run whose child never reached its first message. */
 const STDERR_MARKER = "[no session file, stderr follows]";
@@ -24,12 +26,13 @@ export interface RunTranscript {
 }
 
 /**
- * The session file of this run. The run directory is named for the run id, and
- * the child ran with that id as its session id, so the name of the file ends in
- * it. The timestamp in front of it needs no glob this way.
+ * The session file of this run. The child ran with the run id as its session
+ * id, and a custom session directory makes pi name the file
+ * `<timestamp>_<run id>.jsonl`, so the name of the file ends in the id. The
+ * timestamp in front of it needs no glob this way.
  */
-function sessionFile(dir: string): string | undefined {
-  const suffix = `_${basename(dir)}.jsonl`;
+function sessionFile(dir: string, runId: string): string | undefined {
+  const suffix = `_${runId}.jsonl`;
   try {
     const name = readdirSync(dir).find((entry) => entry.endsWith(suffix));
     return name === undefined ? undefined : join(dir, name);
@@ -64,9 +67,9 @@ function messageRows(message: Extract<ChildMessage, { role: "assistant" }>): str
  * none, and its stderr is the whole evidence of the run. The marker names the
  * stream, so a reader knows what is on screen.
  */
-function stderrTranscript(dir: string): RunTranscript {
+function stderrTranscript(dir: string, runId: string): RunTranscript {
   try {
-    const text = readFileSync(join(dir, STDERR_FILE), "utf8").trimEnd();
+    const text = readFileSync(join(dir, `${runId}${STDERR_SUFFIX}`), "utf8").trimEnd();
     return { task: "", rows: [STDERR_MARKER, ...text.split("\n")] };
   } catch {
     return { task: "", rows: [] };
@@ -83,9 +86,9 @@ function stderrTranscript(dir: string): RunTranscript {
  * nothing else on stdin. Every assistant message gives its rows, and a tool
  * result carries none.
  */
-export function readTranscript(dir: string): RunTranscript {
-  const file = sessionFile(dir);
-  if (file === undefined) return stderrTranscript(dir);
+export function readTranscript(dir: string, runId: string): RunTranscript {
+  const file = sessionFile(dir, runId);
+  if (file === undefined) return stderrTranscript(dir, runId);
 
   let text: string;
   try {

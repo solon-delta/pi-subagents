@@ -1,7 +1,12 @@
 # The child owns its session log
 
-Each child writes its own pi session file into its run directory, and this
-extension writes no log of its own. We decided this in December 2026.
+Each child writes its own pi session file into the runs directory of the
+session, and this extension writes no log of its own. We decided this in
+December 2026.
+
+> Update, January 2027: ADR 0003 removed the nesting feature. The child now
+> writes flat into `<session dir>/subagents/`, named by the run id, and the
+> `run.json` record of this text no longer exists. The ownership rule stands.
 
 Until version 1.2.0 the parent started the child in JSON mode, read the event
 stream of the child line by line, and wrote every line to `transcript.jsonl` in

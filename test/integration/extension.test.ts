@@ -1,12 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -138,12 +131,10 @@ async function harness() {
   chmodSync(fakePi, 0o755);
   process.env.PI_SUBAGENTS_PI_BIN = fakePi;
 
-  /** Where the extension keeps the state of every run of this session. */
-  const runsDir = join(sessionManager.getSessionDir(), "subagents", sessionManager.getSessionId());
-  /** Where the extension keeps the state of one run. */
-  const runDir = (runId: string): string => join(runsDir, runId);
+  /** Where the extension keeps the files of every run of this session. */
+  const runsDir = join(sessionManager.getSessionDir(), "subagents");
 
-  return { runner, sent, delivered, cwd, runDir, runsDir };
+  return { runner, sent, delivered, cwd, runsDir };
 }
 
 function subagentTool(runner: ExtensionRunner) {
@@ -155,6 +146,8 @@ function subagentTool(runner: ExtensionRunner) {
 interface ToolAnswer {
   runId: string;
   text: string;
+  /** The status of the run at the moment of the launch. */
+  status: string;
 }
 
 /** Call the registered tool the way pi calls it, and read its answer. */
@@ -170,7 +163,10 @@ async function callSubagent(runner: ExtensionRunner, task: string): Promise<Tool
   const answer = text(result.content);
   const started = /run ([0-9a-f]{8})\b/.exec(answer);
   assert.ok(started !== null, `the tool reports no run id: ${answer}`);
-  return { runId: started[1], text: answer };
+  // SAFETY: the details of this tool are built by index.ts, and they always
+  // carry the run id, the runs directory and the status of the run.
+  const details = result.details as { runId: string; dir: string; status: string };
+  return { runId: started[1], text: answer, status: details.status };
 }
 
 test("pi loads the extension and registers both subagent tools", async () => {
@@ -180,6 +176,20 @@ test("pi loads the extension and registers both subagent tools", async () => {
     runner.getAllRegisteredTools().map((tool) => tool.definition.name),
     ["subagent", "subagent_stop"],
   );
+});
+
+test("the child marker makes a loaded copy of the extension register nothing", async () => {
+  process.env.PI_SUBAGENTS_CHILD = "1";
+  try {
+    const { runner } = await harness();
+
+    assert.deepEqual(runner.getAllRegisteredTools(), []);
+    assert.ok(runner.getCommand("subagent-stop") === undefined);
+    assert.ok(runner.getCommand("subagents") === undefined);
+    assert.ok(runner.getCommand("subagent-agents") === undefined);
+  } finally {
+    delete process.env.PI_SUBAGENTS_CHILD;
+  }
 });
 
 test("the extension registers the stop command", async () => {
@@ -295,23 +305,23 @@ test("the tool returns a run id before the child finishes", async () => {
   assert.equal(sent.length, 0, "the answer must not arrive before the tool returns");
 });
 
-test("the run directory sits under the session directory of the session manager", async () => {
-  const { runner, runDir } = await harness();
+test("the run files sit under the subagents directory of the session", async () => {
+  const { runner, sent, runsDir } = await harness();
 
   const { runId } = await callSubagent(runner, "Find the entry point");
+  while (sent.length === 0) await setTimeout(20);
 
-  const dir = runDir(runId);
-  assert.ok(existsSync(join(dir, "run.json")), `no metadata record under ${dir}`);
+  assert.ok(
+    existsSync(join(runsDir, `${runId}.stderr.log`)),
+    `no stderr sidecar for ${runId} under ${runsDir}`,
+  );
 });
 
 test("a spawn above the limit is queued and starts after the parent turn ends", async () => {
-  const { runner, sent, cwd, runDir } = await harness();
+  const { runner, sent, cwd } = await harness();
   mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
   writeFileSync(join(cwd, CONFIG_DIR_NAME, "pi-subagents.json"), '{"maxConcurrency": 1}');
   process.env.FAKE_PI_HOLD_MS = "150";
-
-  const status = (runId: string): string =>
-    JSON.parse(readFileSync(join(runDir(runId), "run.json"), "utf8")).status;
 
   try {
     const first = await callSubagent(runner, "Find the entry point");
@@ -319,7 +329,7 @@ test("a spawn above the limit is queued and starts after the parent turn ends", 
 
     assert.match(first.text, /^Started subagent/);
     assert.match(second.text, /^Queued subagent/);
-    assert.equal(status(second.runId), "queued");
+    assert.equal(second.status, "queued");
     assert.equal(sent.length, 0, "no answer arrives while the tool calls run");
 
     // The parent turn ends here. pi fires this event when a run has settled
@@ -327,7 +337,10 @@ test("a spawn above the limit is queued and starts after the parent turn ends", 
     await runner.emit({ type: "agent_settled", aborted: false });
 
     while (sent.length < 2) await setTimeout(20);
-    assert.equal(status(second.runId), "completed");
+    assert.match(
+      text(sent[1].content),
+      new RegExp(`Subagent "explorer" \\(run ${second.runId}\\) completed`),
+    );
   } finally {
     delete process.env.FAKE_PI_HOLD_MS;
   }
