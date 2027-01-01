@@ -1,4 +1,4 @@
-import type { RunStatus } from "./run-record.ts";
+import type { RunStatus } from "./run.ts";
 
 /**
  * The one line above the editor, or undefined when the line stays away. A run

@@ -214,14 +214,6 @@ function port(server: Server): number {
   return (server.address() as AddressInfo).port;
 }
 
-/** The record of one run, read from its directory. */
-interface RunFile {
-  id: string;
-  agent: string;
-  depth: number;
-  status: string;
-}
-
 /** Poll the last assistant text of the parent until it carries the verdict. */
 async function finalText(client: RpcClient): Promise<string> {
   const deadline = Date.now() + DEADLINE_MS;
@@ -306,44 +298,49 @@ test(
     await client.prompt("Delegate the note to the explorer agent.");
 
     // The verdict comes first, because it says that both sessions are done.
-    // The record of the run is checked before it, so a child that died on its
+    // The files of the run are checked before it, so a child that died on its
     // command line reports that reason and not the missing token.
     const verdict = await finalText(client);
 
-    const runsDir = join(sessionDir, "subagents", state.sessionId);
-    assert.ok(existsSync(runsDir), `no run directory under ${runsDir}`);
-    const ids = readdirSync(runsDir);
-    assert.equal(ids.length, 1, `the session holds ${ids.length} runs instead of one`);
+    // The child writes its files flat into the subagents directory of the
+    // parent session: one session file and one stderr sidecar, named by the
+    // run id. No per-run subdirectory and no record file exist any more.
+    const subagents = join(sessionDir, "subagents");
+    assert.ok(existsSync(subagents), `no subagents directory under ${subagents}`);
+    const names = readdirSync(subagents);
+    const sessionFiles = names.filter((name) => name.endsWith(".jsonl"));
+    assert.equal(
+      sessionFiles.length,
+      1,
+      `the subagents directory holds ${sessionFiles.length} session files instead of one`,
+    );
+    assert.ok(!names.includes("run.json"), "a record file was written");
+    const runId = sessionFiles[0].slice(sessionFiles[0].indexOf("_") + 1, -".jsonl".length);
+    assert.ok(
+      names.includes(`${runId}.stderr.log`),
+      `no stderr sidecar for run ${runId}: ${names.join(", ")}`,
+    );
 
-    const runDir = join(runsDir, ids[0]);
-    // SAFETY: src/run-record.ts wrote this file, and RunFile names the four
-    // fields of it that this test reads.
-    const record = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8")) as RunFile;
-    const transcript = readTranscript(runDir);
-    assert.equal(record.agent, "explorer");
-    assert.equal(record.depth, 1);
+    const transcript = readTranscript(subagents, runId);
     // A child that died on its command line printed nothing, and the reason is
     // its stderr, which the extension carried into the parent conversation. The
     // whole conversation goes into the message, so a break names its own cause.
-    assert.equal(
-      record.status,
-      "completed",
-      `the child did not finish. Child transcript:\n${transcript.rows.join("\n")}\n\n` +
+    assert.match(
+      verdict,
+      /^FINAL token seen: yes/,
+      `the parent never reported the token.\nChild transcript:\n${transcript.rows.join("\n")}\n\n` +
         `Parent conversation:\n${JSON.stringify(await client.getMessages(), null, 2)}\n\n` +
         `Parent stderr:\n${client.getStderr()}`,
     );
-    assert.match(verdict, /^FINAL token seen: yes/, "the parent never reported the token");
 
-    // The child owns its session log. It writes one file, it writes it into its
-    // own run directory, and it writes it under the id of the run, so nothing of
-    // the child lands in the session group of the working directory, where
-    // `--continue` and the session picker would offer it to the user.
-    const sessionFiles = readdirSync(runDir).filter((name) => name.endsWith(".jsonl"));
-    assert.deepEqual(
-      sessionFiles.map((name) => name.slice(name.indexOf("_") + 1)),
-      [`${ids[0]}.jsonl`],
-      `the run directory holds ${sessionFiles.length} session files instead of one`,
-    );
+    // The child owns its session log. It writes one file, it writes it into
+    // the subagents directory, and it writes it under the id of the run, so
+    // nothing of the child lands in the session group of the working
+    // directory, where `--continue` and the session picker would offer it.
+    // pi names the file `<timestamp>_<run id>.jsonl`. The stamp is an ISO-like
+    // text, so the run id is checked as the stem behind the last underscore.
+    assert.match(runId, /^[0-9a-f]{8}$/);
+    assert.ok(sessionFiles[0].endsWith(`_${runId}.jsonl`));
     const group = readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl"));
     assert.equal(
       group.length,

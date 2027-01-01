@@ -6,8 +6,6 @@ import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 
 export interface Settings {
-  /** How deep a chain of subagents may go. */
-  maxDepth: number;
   /** How many child runs work at the same time. */
   maxConcurrency: number;
   /** Wall clock limit of one run. */
@@ -17,7 +15,6 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  maxDepth: 3,
   maxConcurrency: 4,
   timeoutMinutes: 30,
   agentDirs: [],
@@ -26,7 +23,6 @@ export const DEFAULTS: Settings = {
 // An unknown key is left alone. It costs the user nothing, and a future key of
 // this extension then does not break an older installation.
 const SettingsFile = Type.Object({
-  maxDepth: Type.Optional(Type.Integer({ minimum: 1 })),
   maxConcurrency: Type.Optional(Type.Integer({ minimum: 1 })),
   timeoutMinutes: Type.Optional(Type.Number({ minimum: 0 })),
   agentDirs: Type.Optional(Type.Array(Type.String())),
@@ -107,7 +103,6 @@ export function loadSettings(files: string[]): LoadedSettings {
 
   return {
     settings: {
-      maxDepth: values.maxDepth ?? DEFAULTS.maxDepth,
       maxConcurrency: values.maxConcurrency ?? DEFAULTS.maxConcurrency,
       timeoutMinutes: values.timeoutMinutes ?? DEFAULTS.timeoutMinutes,
       agentDirs: (values.agentDirs ?? DEFAULTS.agentDirs).map(expandHome),

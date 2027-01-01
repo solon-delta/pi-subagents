@@ -4,14 +4,37 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AgentDefinition } from "./agent-file.ts";
-import { type ChildNesting, isSyntheticPath } from "./nesting.ts";
-import { createRunRecord, type RunRecord, type RunStatus } from "./run-record.ts";
-import { STDERR_FILE } from "./transcript.ts";
-
-export type { RunRecord, RunStatus } from "./run-record.ts";
+import { CHILD_ENV_UP } from "./child-tools.ts";
+import { STDERR_SUFFIX } from "./transcript.ts";
 
 /** How long a stopped child may take to end its own work before SIGKILL. */
 const GRACE_MS = 3_000;
+
+/** The status of a run. The list is here, next to the machine that sets it. */
+export const RUN_STATUSES = ["queued", "running", "completed", "failed", "stopped"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+/**
+ * What one run is, held in memory only. The dispatcher's run map is the single
+ * registry, so a restart clears the fleet view and no record file exists.
+ */
+export interface RunRecord {
+  id: string;
+  agent: string;
+  /**
+   * The model the child runs, after the dispatcher resolved the agent file
+   * model against the models of the session. Null when the session had no
+   * active model either, so the child took the pi default.
+   */
+  model: string | null;
+  /** Directory that holds the files of this run. */
+  dir: string;
+  /** ISO timestamps. A queued run has no start time and no end time. */
+  queuedAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  status: RunStatus;
+}
 
 /** The message that carries a finished run back into the parent conversation. */
 export function resultMessage(record: RunRecord, text: string): string {
@@ -27,8 +50,11 @@ export interface RunOptions {
    * not used here. See `effectiveModel` in src/dispatch.ts.
    */
   model: string | undefined;
-  /** Depth, limit, tools and extension files of this child. */
-  nesting: ChildNesting;
+  /**
+   * The tool allowlist of the child. The dispatcher built it from the agent
+   * file, and it never names a subagent tool.
+   */
+  tools: string[];
   /**
    * The system prompt block of the resolved skills, or the empty text for an
    * agent that names none. It goes after the body of the agent file.
@@ -37,7 +63,10 @@ export interface RunOptions {
   task: string;
   /** Working directory of the child. */
   cwd: string;
-  /** Directory that holds one subdirectory per run. */
+  /**
+   * Directory that holds the files of every run of the session: the child
+   * session files and the stderr sidecars, all flat.
+   */
   runsDir: string;
   env: NodeJS.ProcessEnv;
   /** Wall clock limit in milliseconds. Zero means that the run has no limit. */
@@ -51,12 +80,14 @@ export interface RunOutcome {
 }
 
 /**
- * One run, from its directory to its end. The module owns the status: the
- * caller starts, stops and waits, and never writes the record itself.
+ * One run, from its spawn to its end. The module owns the status: the caller
+ * starts, stops and waits, and never sets a status itself.
  */
 export interface Run {
   id: string;
-  /** Directory with the session file of the child and the record of this run. */
+  /** The record of this run, read by the fleet view of the session. */
+  readonly record: RunRecord;
+  /** Directory with the session file and the stderr sidecar of this run. */
   dir: string;
   /** The status of the run right now. */
   readonly status: RunStatus;
@@ -93,44 +124,31 @@ function piExecutable(env: NodeJS.ProcessEnv): string {
  * positional argument that starts with "@" as a file path, and it has no escape
  * for that, so the task goes to the child on stdin.
  *
- * The child keeps its own session file, in its run directory and under its run
- * id. A custom session directory makes pi write the file flat, so the name of
- * the file is `<timestamp>_<run id>.jsonl` and nothing else lands there. The
- * session of a child therefore stays out of the session group of the working
- * directory, where `--continue` and the session picker would offer it.
+ * The child keeps its own session file, flat in the runs directory and under
+ * its run id. A custom session directory makes pi write the file there, so the
+ * name of the file is `<timestamp>_<run id>.jsonl`. The session of a child
+ * therefore stays out of the session group of the working directory, where
+ * `--continue` and the session picker would offer it.
  *
  * The child is started with "--no-skills", so it sees no skill of the host
  * catalogue. The skills of the agent file reach it in the system prompt.
  *
- * The child loads the extensions of the host, so the behavior the user chose
- * reaches it. The extension file of every granted tool is still named here,
- * because a tool may come from a file that discovery does not reach. pi reads
- * one file once, so a file from both ways loads once. A built-in tool needs no
- * file.
+ * The child loads the extensions of the host through the discovery of pi, and
+ * the command line names no extension file. This extension registers nothing in
+ * a child, because the launch sets the child marker in the environment.
  *
  * The tool list stays the only gate: `--tools` is an allowlist over built-in
  * tools, extension tools and SDK tools, so an extension that the child loads
- * gives it no tool that the list leaves out.
+ * gives it no tool that the list leaves out. The subagent tools are dropped
+ * here again, so a slip above the run module still cannot name them.
  */
-function childArguments(options: RunOptions, id: string, dir: string): string[] {
-  const { agent, nesting } = options;
-  const args = [
-    "--print",
-    "--no-skills",
-    "--session-dir",
-    dir,
-    "--session-id",
-    id,
-  ];
+function childArguments(options: RunOptions, id: string): string[] {
+  const { agent } = options;
+  const args = ["--print", "--no-skills", "--session-dir", options.runsDir, "--session-id", id];
 
-  if (nesting.tools.length === 0) args.push("--no-tools");
-  else args.push("--tools", nesting.tools.join(","));
-  // A synthetic path names no file, and the child loader rejects it. Nesting
-  // keeps one out of this list already, so this is the second gate: a slip
-  // there must not reach the command line of the child.
-  for (const file of nesting.extensions) {
-    if (!isSyntheticPath(file)) args.push("--extension", file);
-  }
+  const tools = options.tools.filter((tool) => tool !== "subagent" && tool !== "subagent_stop");
+  if (tools.length === 0) args.push("--no-tools");
+  else args.push("--tools", tools.join(","));
 
   if (options.model !== undefined) args.push("--model", options.model);
 
@@ -143,56 +161,66 @@ function childArguments(options: RunOptions, id: string, dir: string): string[] 
 }
 
 /**
- * Give a run its id, its directory and its record, and hand back the whole
- * lifecycle. The child does not run yet, so the record says "queued" until
- * start spawns it.
+ * Give a run its id, its record and its place in the runs directory, and hand
+ * back the whole lifecycle. The child does not run yet, so the record says
+ * "queued" until start spawns it.
  *
- * This function drives the child process. The status of the run belongs to
- * src/run-record.ts, which every event below reports to.
+ * The two questions of the state are not opposites. A killed run that still
+ * waits for its child to close is neither live nor ended: the kill took its
+ * status, and the close brings its end time.
  */
 export function createRun(options: RunOptions): Run {
-  // Eight hex characters. The value is the name of the run directory, the id of
-  // the record and the session id of the child, and it satisfies the session id
-  // rules of pi, which ask for an alphanumeric character at both ends.
+  // Eight hex characters. The value is the session id of the child, the id of
+  // the record and the stem of the two files of the run, and it satisfies the
+  // session id rules of pi, which ask for an alphanumeric character at both
+  // ends.
   const id = randomBytes(4).toString("hex");
-  const dir = join(options.runsDir, id);
-  mkdirSync(dir, { recursive: true });
-  const args = childArguments(options, id, dir);
+  mkdirSync(options.runsDir, { recursive: true });
+  const dir = options.runsDir;
+  const args = childArguments(options, id);
 
-  const state = createRunRecord(dir, {
+  const record: RunRecord = {
     id,
     agent: options.agent.name,
     model: options.model ?? null,
-    depth: options.nesting.depth,
-    removedTools: options.nesting.removed,
-  });
-  const record = state.record;
+    dir,
+    queuedAt: new Date().toISOString(),
+    startedAt: undefined,
+    endedAt: undefined,
+    status: "queued",
+  };
+
+  /** A run with an end time is done. No later event changes it. */
+  const ended = (): boolean => record.endedAt !== undefined;
+  const live = (): boolean => record.status === "queued" || record.status === "running";
 
   /** What the child printed on stdout. In print mode that is its answer. */
   const output: string[] = [];
   /** What the child printed on stderr. */
   const errors: string[] = [];
   /** The reason of a kill of ours. It replaces the answer of the child. */
-  // ponytail: the reason stays in this variable and never reaches run.json, so
-  // a timeout and a child that never started both read "failed" on disk. Give
-  // the record a reason field when a reader has to tell them apart later.
   let killedWhy: string | undefined;
   let child: ReturnType<typeof spawn> | undefined;
   let timer: NodeJS.Timeout | undefined;
 
   // A failed spawn emits "error" and then "close", so both handlers run. The
-  // record owns the outcome: state.close writes once, and a second call finds
-  // an end time and leaves the record alone. The promise takes the first
+  // record owns the outcome: the close below writes once, and a second call
+  // finds an end time and leaves the record alone. The promise takes the first
   // message and drops every later one.
   let finish: (ok: boolean, failure: string) => void;
   const done = new Promise<RunOutcome>((resolve) => {
     finish = (ok, failure) => {
       clearTimeout(timer);
 
-      state.close(ok);
-      // The stderr of the child is the whole evidence of a run that died before
-      // its first message, because pi writes no session file for such a run.
-      if (errors.length > 0) writeFileSync(join(dir, STDERR_FILE), errors.join(""));
+      if (!ended()) {
+        record.endedAt = new Date().toISOString();
+        // A killed run already has its status. Only a run that still says
+        // "running" takes the answer of the exit code.
+        if (record.status === "running") record.status = ok ? "completed" : "failed";
+      }
+      // The sidecar always lands, even when the child wrote nothing, so the
+      // fleet reader finds one file per stream of one run.
+      writeFileSync(join(dir, `${id}${STDERR_SUFFIX}`), errors.join(""));
       // A killed child says why it ended. Its partial answer is not the answer
       // to the task, so the reason replaces it.
       //
@@ -213,11 +241,14 @@ export function createRun(options: RunOptions): Run {
 
   /** End the run for a reason of ours: a stop by the caller, or the timeout. */
   const end = (status: "failed" | "stopped", why: string): void => {
-    if (!state.live) return;
+    if (!live()) return;
     killedWhy = why;
     // The record carries the status now, and not only when the child is gone.
     // A pi session that shuts down does not wait for the child to close.
-    state.kill(status);
+    // A queued run has no child, so nothing closes later, and it also takes
+    // its end time here.
+    record.status = status;
+    if (record.startedAt === undefined) record.endedAt = new Date().toISOString();
 
     if (child === undefined) {
       // The run still waits for a slot. It has no child to kill, so it ends
@@ -226,32 +257,32 @@ export function createRun(options: RunOptions): Run {
       return;
     }
 
-    // SIGTERM first. The signal handler of the child kills the bash trees of
-    // its own level and ends its own session, which stops the runs of that
-    // level. SIGKILL runs no handler, so all of that work would survive.
+    // SIGTERM first. The signal handler of the child ends its own work and
+    // closes its session. SIGKILL runs no handler, so that work would be lost.
     const spawned = child;
     spawned.kill("SIGTERM");
     // The escalation replaces the timeout timer, which has no work left. A
     // child that ended before the timer fires takes no signal: node drops a
     // kill on a child it has reaped, so the signal never reaches a reused pid.
     // ponytail: one pid, not a process group. The child stays in the group of
-    // pi. A child that ignores SIGTERM therefore dies alone, and its helpers,
-    // its bash trees and the whole subagent tree below it stay alive. Only a
-    // detached child covers that, and this project does not want one.
+    // pi. A child that ignores SIGTERM therefore dies alone, and its helpers
+    // and its bash trees stay alive. Only a detached child covers that, and
+    // this project does not want one.
     clearTimeout(timer);
     timer = setTimeout(() => spawned.kill("SIGKILL"), GRACE_MS).unref();
   };
 
   const start = (): void => {
-    if (!state.live || child !== undefined) return;
+    if (!live() || child !== undefined) return;
 
-    state.start();
+    record.startedAt = new Date().toISOString();
+    record.status = "running";
 
     const spawned = spawn(piExecutable(options.env), args, {
       cwd: options.cwd,
-      // The nesting values travel to the child, which reads them when it
-      // launches a child of its own.
-      env: { ...options.env, ...options.nesting.env },
+      // The child marker tells the copy of this extension that it must
+      // register nothing in that process.
+      env: { ...options.env, ...CHILD_ENV_UP },
       stdio: ["pipe", "pipe", "pipe"],
     });
     child = spawned;
@@ -281,15 +312,18 @@ export function createRun(options: RunOptions): Run {
 
   return {
     id,
+    get record() {
+      return record;
+    },
     dir,
     get status() {
       return record.status;
     },
     get live() {
-      return state.live;
+      return live();
     },
     get started() {
-      return state.started;
+      return record.startedAt !== undefined;
     },
     start,
     stop: (why) => end("stopped", why),

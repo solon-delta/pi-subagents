@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { RunStatus } from "../src/run-record.ts";
+import type { RunStatus } from "../src/run.ts";
 import { statusLine } from "../src/status-line.ts";
 
 test("no run leaves the line away", () => {

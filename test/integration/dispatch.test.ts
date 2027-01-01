@@ -16,12 +16,10 @@ import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 
 import { createDispatcher, type Host } from "../../src/dispatch.ts";
-import type { ToolSource } from "../../src/nesting.ts";
+import type { ToolSource } from "../../src/child-tools.ts";
 import type { RunRecord } from "../../src/run.ts";
 
 const fakePi = fileURLToPath(new URL("./fake-pi.ts", import.meta.url));
-/** The extension file of this package, which backs the two subagent tools. */
-const self = fileURLToPath(new URL("../../index.ts", import.meta.url));
 
 /** The live tool list of a session that loaded this extension. */
 const SESSION_TOOLS: ToolSource[] = [
@@ -30,8 +28,8 @@ const SESSION_TOOLS: ToolSource[] = [
   { name: "find", path: "<builtin:find>" },
   { name: "ls", path: "<builtin:ls>" },
   { name: "bash", path: "<builtin:bash>" },
-  { name: "subagent", path: self },
-  { name: "subagent_stop", path: self },
+  { name: "subagent", path: "<builtin:subagent>" },
+  { name: "subagent_stop", path: "<builtin:subagent_stop>" },
 ];
 
 /** The model the fake session runs, and every model it could run. */
@@ -65,7 +63,7 @@ interface Fake {
 
 /**
  * A host that a test drives by hand. The child is the fake pi script. The extra
- * environment models the values that a parent subagent passes down.
+ * environment stands for values of an older parent that a child must ignore.
  */
 function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake {
   chmodSync(fakePi, 0o755);
@@ -139,7 +137,7 @@ function fakeHost(userSettings: string, extraEnv: NodeJS.ProcessEnv = {}): Fake 
   };
 }
 
-test("a dispatched run starts at once and keeps its files under the runs directory", () => {
+test("a dispatched run starts at once and keeps its files in the runs directory", () => {
   const fake = fakeHost("{}");
 
   const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
@@ -149,11 +147,12 @@ test("a dispatched run starts at once and keeps its files under the runs directo
     launch.text,
     `Started subagent "explorer" as run ${launch.id}. Do not poll for the result.`,
   );
-  assert.equal(launch.dir, join(fake.runsDir, launch.id));
-  assert.ok(existsSync(join(launch.dir, "run.json")));
+  assert.equal(launch.dir, fake.runsDir);
+  // The map is the only registry, so no record file lands anywhere.
+  assert.equal(readdirSync(fake.runsDir).filter((name) => name === "run.json").length, 0);
 });
 
-test("a run above the limit is queued and says so", () => {
+test("a run above the concurrency limit is queued and says so", () => {
   const fake = fakeHost('{"maxConcurrency": 1}');
   const dispatcher = createDispatcher(fake.host);
 
@@ -214,8 +213,7 @@ test("a later launch reads the runs directory and the working directory again", 
   fake.cwd = mkdtempSync(join(tmpdir(), "dispatch-cwd-moved-"));
   const second = dispatcher.dispatch("explorer", "Find the tests");
 
-  assert.equal(second.dir, join(fake.runsDir, second.id));
-  assert.ok(existsSync(join(second.dir, "run.json")));
+  assert.equal(second.dir, fake.runsDir);
 });
 
 test("an unknown agent name fails the dispatch", () => {
@@ -227,18 +225,16 @@ test("an unknown agent name fails the dispatch", () => {
   );
 });
 
-test("a launch at the depth limit is refused and no run directory is written", () => {
-  const fake = fakeHost("{}", { PI_SUBAGENTS_DEPTH: "3", PI_SUBAGENTS_MAX_DEPTH: "3" });
+test("a stale depth environment does not refuse a launch", () => {
+  const fake = fakeHost("{}", {
+    PI_SUBAGENTS_DEPTH: "3",
+    PI_SUBAGENTS_MAX_DEPTH: "3",
+    PI_SUBAGENTS_CHILD: "1",
+  });
 
-  assert.throws(
-    () => createDispatcher(fake.host).dispatch("explorer", "Find the entry point"),
-    (error: Error) => {
-      assert.match(error.message, /depth 3/);
-      assert.match(error.message, /limit of 3/);
-      return true;
-    },
-  );
-  assert.deepEqual(readdirSync(fake.runsDir), []);
+  const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
+
+  assert.equal(launch.status, "running");
 });
 
 test("a launch in an ephemeral session is refused and writes nothing", () => {
@@ -264,45 +260,50 @@ test("an ephemeral session gets one sentence and no block", () => {
   assert.ok(!block.includes("<available_agents>"), block);
 });
 
-test("the child of a run inherits the depth and the limit", async () => {
-  const envOut = join(mkdtempSync(join(tmpdir(), "dispatch-env-")), "env.json");
-  const fake = fakeHost("{}", {
-    PI_SUBAGENTS_DEPTH: "1",
-    PI_SUBAGENTS_MAX_DEPTH: "2",
-    FAKE_PI_ENV_OUT: envOut,
-  });
+test("the fleet holds every run of the session, oldest first", async () => {
+  const fake = fakeHost("{}");
+  const dispatcher = createDispatcher(fake.host);
 
-  createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
-  while (fake.results.length === 0) await setTimeout(20);
+  const first = dispatcher.dispatch("explorer", "Find the entry point");
+  const second = dispatcher.dispatch("explorer", "Find the tests");
+  while (fake.results.length < 2) await setTimeout(20);
 
-  const childEnv: Record<string, string> = JSON.parse(readFileSync(envOut, "utf8"));
-  assert.equal(childEnv.PI_SUBAGENTS_DEPTH, "2");
-  assert.equal(childEnv.PI_SUBAGENTS_MAX_DEPTH, "2");
+  const records = dispatcher.fleet();
+
+  assert.deepEqual(
+    records.map((record) => record.id),
+    [first.id, second.id],
+  );
+  assert.deepEqual(
+    records.map((record) => record.status),
+    ["completed", "completed"],
+  );
+  assert.equal(records[0].agent, "explorer");
 });
 
-test("a narrow tool list narrows the launch, records the removal and does not fail", async () => {
-  const fake = fakeHost("{}", { PI_SUBAGENTS_DEPTH: "1" });
-  fake.tools = [
-    { name: "read", path: "<builtin:read>" },
-    { name: "ls", path: "<builtin:ls>" },
-  ];
+test("an agent file that names a subagent tool fails the launch and takes no disk", () => {
+  const fake = fakeHost("{}");
+  writeProjectAgent(fake.cwd, "splitter", "tools: [read, subagent]");
+  const dispatcher = createDispatcher(fake.host);
 
-  const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
-  while (fake.results.length === 0) await setTimeout(20);
-
-  assert.equal(launch.status, "running");
-  assert.match(launch.text, /may not grant grep, find/);
-  const record = JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8"));
-  assert.deepEqual(record.removedTools, ["grep", "find"]);
-  assert.equal(record.depth, 2);
+  assert.throws(
+    () => dispatcher.dispatch("splitter", "Split the work"),
+    (error: Error) => {
+      assert.match(error.message, /splitter/);
+      assert.match(error.message, /subagent/);
+      return true;
+    },
+  );
+  assert.deepEqual(readdirSync(fake.runsDir), []);
 });
 
 test("an agent file without a model key runs the active model", () => {
   const fake = fakeHost("{}");
+  const dispatcher = createDispatcher(fake.host);
 
-  const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
+  const launch = dispatcher.dispatch("explorer", "Find the entry point");
 
-  assert.equal(JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8")).model, ACTIVE_MODEL);
+  assert.equal(recordOf(dispatcher, launch.id).model, ACTIVE_MODEL);
 });
 
 test("a later launch reads the active model again", () => {
@@ -314,22 +315,27 @@ test("a later launch reads the active model again", () => {
   fake.activeModel = "openai/gpt-5";
   const second = dispatcher.dispatch("explorer", "Find the tests");
 
-  assert.equal(
-    JSON.parse(readFileSync(join(second.dir, "run.json"), "utf8")).model,
-    "openai/gpt-5",
-  );
+  assert.equal(recordOf(dispatcher, second.id).model, "openai/gpt-5");
 });
 
 test("an unavailable agent file model falls back and the tool result names both", () => {
   const fake = fakeHost("{}");
   writeProjectAgent(fake.cwd, "picky", "description: d\ntools: [read]\nmodel: openai/gpt-4");
+  const dispatcher = createDispatcher(fake.host);
 
-  const launch = createDispatcher(fake.host).dispatch("picky", "Find the entry point");
+  const launch = dispatcher.dispatch("picky", "Find the entry point");
 
   assert.match(launch.text, /openai\/gpt-4/);
   assert.match(launch.text, new RegExp(ACTIVE_MODEL.replace("/", "\\/")));
-  assert.equal(JSON.parse(readFileSync(join(launch.dir, "run.json"), "utf8")).model, ACTIVE_MODEL);
+  assert.equal(recordOf(dispatcher, launch.id).model, ACTIVE_MODEL);
 });
+
+/** The record of one run, read from the map of its dispatcher. */
+function recordOf(dispatcher: ReturnType<typeof createDispatcher>, id: string): RunRecord {
+  const record = dispatcher.fleet().find((one) => one.id === id);
+  assert.ok(record !== undefined, `no run ${id} in the fleet`);
+  return record;
+}
 
 /** A project skill of that name, under the project skill root of `cwd`. */
 function writeProjectSkill(cwd: string, name: string): string {
@@ -360,6 +366,7 @@ test("the child receives the skill block, the read tool and no host skills", asy
   const argv: string[] = JSON.parse(readFileSync(argvOut, "utf8"));
   assert.ok(argv.includes("--no-skills"));
   assert.equal(argv[argv.indexOf("--tools") + 1], "grep,read");
+  assert.ok(!argv.includes("--extension"), "the command line names no extension file");
   const prompt = argv[argv.indexOf("--system-prompt") + 1];
   assert.ok(prompt.startsWith("You review code."));
   assert.ok(prompt.includes("<name>review</name>"));
@@ -375,8 +382,8 @@ test("a skill name that no root carries fails the launch and leaves no run", () 
   assert.deepEqual(readdirSync(fake.runsDir), []);
 });
 
-test("a launch without the read tool is refused and leaves no run", () => {
-  const fake = fakeHost("{}", { PI_SUBAGENTS_DEPTH: "1" });
+test("a session without the read tool is refused for a skill agent and leaves no run", () => {
+  const fake = fakeHost("{}");
   fake.tools = [{ name: "grep", path: "<builtin:grep>" }];
   writeProjectSkill(fake.cwd, "review");
   writeProjectAgent(fake.cwd, "reviewer", "tools: [grep]\nskills: [review]");
@@ -386,22 +393,7 @@ test("a launch without the read tool is refused and leaves no run", () => {
   assert.deepEqual(readdirSync(fake.runsDir), []);
 });
 
-test("a tool of another extension reaches the child with its extension file", async () => {
-  const argvOut = join(mkdtempSync(join(tmpdir(), "dispatch-argv-")), "argv.json");
-  const fake = fakeHost("{}", { FAKE_PI_ARGV_OUT: argvOut });
-  const webFile = join(tmpdir(), "dispatch-web-extension.ts");
-  fake.tools = [...SESSION_TOOLS, { name: "web_search", path: webFile }];
-  writeProjectAgent(fake.cwd, "searcher", "tools: [read, web_search]");
-
-  createDispatcher(fake.host).dispatch("searcher", "Find the release notes");
-  while (fake.results.length === 0) await setTimeout(20);
-
-  const argv: string[] = JSON.parse(readFileSync(argvOut, "utf8"));
-  assert.equal(argv[argv.indexOf("--tools") + 1], "read,web_search");
-  assert.equal(argv[argv.indexOf("--extension") + 1], webFile);
-});
-
-test("a tool name that no tool of the session carries fails the launch and leaves no run", () => {
+test("a name that no tool of the session carries fails the launch and leaves no run", () => {
   const fake = fakeHost("{}");
   writeProjectAgent(fake.cwd, "searcher", "tools: [read, webserch]");
   const dispatcher = createDispatcher(fake.host);
@@ -410,8 +402,18 @@ test("a tool name that no tool of the session carries fails the launch and leave
   assert.deepEqual(readdirSync(fake.runsDir), []);
 });
 
+test("a tool that no file provides fails the launch", () => {
+  const fake = fakeHost("{}");
+  fake.tools = [...SESSION_TOOLS, { name: "ask", path: "<sdk:ask>" }];
+  writeProjectAgent(fake.cwd, "asker", "tools: [read, ask]");
+  const dispatcher = createDispatcher(fake.host);
+
+  assert.throws(() => dispatcher.dispatch("asker", "Ask the user"), /ask.*cannot have it/s);
+  assert.deepEqual(readdirSync(fake.runsDir), []);
+});
+
 test("the prompt block names each agent with the tools that this session leaves", () => {
-  const fake = fakeHost("{}", { PI_SUBAGENTS_DEPTH: "1" });
+  const fake = fakeHost("{}");
   writeProjectSkill(fake.cwd, "review");
   // The agent names no read tool. The skill adds it, and the block shows it.
   writeProjectAgent(
@@ -419,13 +421,6 @@ test("the prompt block names each agent with the tools that this session leaves"
     "reviewer",
     "description: Reviews a diff.\ntools: [grep, bash]\nskills: [review]",
   );
-  // This process may not grant bash, so the block leaves that name out.
-  fake.tools = [
-    { name: "read", path: "<builtin:read>" },
-    { name: "grep", path: "<builtin:grep>" },
-    { name: "find", path: "<builtin:find>" },
-    { name: "ls", path: "<builtin:ls>" },
-  ];
 
   const block = createDispatcher(fake.host).promptBlock();
 
@@ -436,7 +431,7 @@ test("the prompt block names each agent with the tools that this session leaves"
         "  <agent>",
         "    <name>reviewer</name>",
         "    <description>Reviews a diff.</description>",
-        "    <tools>grep, read</tools>",
+        "    <tools>grep, bash, read</tools>",
         "    <skills>review</skills>",
         "  </agent>",
       ].join("\n"),
@@ -453,28 +448,15 @@ test("an unusable agent file and a refused agent stay out of the prompt block", 
   const fake = fakeHost("{}");
   writeProjectAgent(fake.cwd, "broken", "no colon here");
   writeProjectAgent(fake.cwd, "searcher", "tools: [read, webserch]");
+  writeProjectAgent(fake.cwd, "splitter", "tools: [read, subagent]");
 
   const block = createDispatcher(fake.host).promptBlock();
 
   assert.ok(!block.includes("broken"), block);
   assert.ok(!block.includes("searcher"), block);
+  assert.ok(!block.includes("splitter"), block);
   assert.ok(block.includes("<name>explorer</name>"));
 });
-
-test("a process at its depth limit gets one sentence and no block", () => {
-  const fake = fakeHost("{}", { PI_SUBAGENTS_DEPTH: "3", PI_SUBAGENTS_MAX_DEPTH: "3" });
-
-  const block = createDispatcher(fake.host).promptBlock();
-
-  assert.match(block, /depth 3/);
-  assert.match(block, /limit of 3/);
-  assert.ok(!block.includes("<available_agents>"), block);
-});
-
-/** The status in the record file of a run, which the child never writes. */
-function fileStatus(dir: string): string {
-  return JSON.parse(readFileSync(join(dir, "run.json"), "utf8")).status;
-}
 
 /**
  * A host whose children never exit. The caller stops every run it starts, or
@@ -500,7 +482,7 @@ test("a stopped run gets the stopped status and says why it ended", async () => 
 
   assert.equal(fake.results[0].id, launch.id);
   assert.equal(fake.results[0].status, "stopped");
-  assert.equal(fileStatus(launch.dir), "stopped");
+  assert.equal(recordOf(dispatcher, launch.id).status, "stopped");
   assert.match(fake.messages[0], /stopped before it finished/);
 });
 
@@ -508,11 +490,10 @@ test("a run that passes the time limit is killed and fails", async () => {
   // 0.005 minutes is 300 milliseconds.
   const fake = hangingHost('{"timeoutMinutes": 0.005}');
 
-  const launch = createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
+  createDispatcher(fake.host).dispatch("explorer", "Find the entry point");
   while (fake.results.length === 0) await setTimeout(20);
 
   assert.equal(fake.results[0].status, "failed");
-  assert.equal(fileStatus(launch.dir), "failed");
   assert.match(fake.messages[0], /passed its limit of .* and was killed/);
 });
 
@@ -537,7 +518,6 @@ test("stopping a finished run changes nothing", async () => {
     `Subagent run ${launch.id} already completed. Nothing changed.`,
   );
   assert.equal(fake.results.length, 1, "the finished run was reported twice");
-  assert.equal(fileStatus(launch.dir), "completed");
 });
 
 test("a queued run is stopped before it starts a child", async () => {
@@ -564,8 +544,8 @@ test("the session shutdown stops the running child and the queued run", async ()
   const fake = hangingHost('{"maxConcurrency": 1}');
   const dispatcher = createDispatcher(fake.host);
 
-  const first = dispatcher.dispatch("explorer", "Find the entry point");
-  const second = dispatcher.dispatch("explorer", "Find the tests");
+  dispatcher.dispatch("explorer", "Find the entry point");
+  dispatcher.dispatch("explorer", "Find the tests");
   dispatcher.stopAll();
   while (fake.results.length < 2) await setTimeout(20);
 
@@ -574,6 +554,4 @@ test("the session shutdown stops the running child and the queued run", async ()
     ["stopped", "stopped"],
   );
   assert.match(fake.messages[0], /end of the pi session/);
-  assert.equal(fileStatus(first.dir), "stopped");
-  assert.equal(fileStatus(second.dir), "stopped");
 });

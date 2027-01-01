@@ -9,8 +9,9 @@ import {
 import { Type } from "typebox";
 
 import { agentCatalogue } from "./src/agents.ts";
+import { CHILD_ENV_VAR } from "./src/child-tools.ts";
 import { createDispatcher, type Dispatcher } from "./src/dispatch.ts";
-import { agentsView, inspectorView, type View } from "./src/inspector.ts";
+import { agentsView, inspectorView, readRuns, type View } from "./src/inspector.ts";
 import { loadSettings, settingsFiles } from "./src/settings.ts";
 
 /**
@@ -57,7 +58,7 @@ function modelRef(model: { provider: string; id: string }): string {
 }
 
 /**
- * The directory that holds one subdirectory per run of this session, or
+ * The directory that holds the files of every run of this session, or
  * undefined for an ephemeral session. pi runs one when it starts with
  * `--no-session`, and the session directory is the empty string there, which
  * would make this path relative to the working directory of the user.
@@ -65,10 +66,15 @@ function modelRef(model: { provider: string; id: string }): string {
 function runsDir(ctx: ExtensionContext): string | undefined {
   const sessionDir = ctx.sessionManager.getSessionDir();
   if (sessionDir === "") return undefined;
-  return join(sessionDir, "subagents", ctx.sessionManager.getSessionId());
+  return join(sessionDir, "subagents");
 }
 
 export default function (pi: ExtensionAPI) {
+  // Only the top-level pi session can start subagents. Every child of this
+  // extension is spawned with the child marker, so a copy of this extension
+  // that discovery loads inside such a child registers nothing at all.
+  if (process.env[CHILD_ENV_VAR] !== undefined) return;
+
   /**
    * The dispatcher of the session. The first turn builds it, because the
    * project trust decision is settled by then, and it keeps the queue of the
@@ -89,10 +95,10 @@ export default function (pi: ExtensionAPI) {
       agentDir: getAgentDir(),
       projectTrusted: ctx.isProjectTrusted(),
       runsDir: () => runsDir(current),
-      // The live tool list of this session. pi narrows it for every child it
-      // starts, so it is also the ceiling that the parent of this process
-      // granted. A tool that no file provides carries a synthetic path here,
-      // such as `builtin:read`. See the ToolSource type in src/nesting.ts.
+      // The live tool list of this session. An extension may register a tool
+      // at any time, so it is read again on every launch. A tool that no file
+      // provides carries a synthetic path here, such as `builtin:read`. See
+      // the ToolSource type in src/child-tools.ts.
       tools: () =>
         pi.getAllTools().map((tool) => ({ name: tool.name, path: tool.sourceInfo.path })),
       // The model of the session now. The user can switch it between two
@@ -189,7 +195,10 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("This pi session is ephemeral, so it has no subagent runs.", "info");
         return;
       }
-      await showView(ctx, inspectorView(dir, stop));
+      // The map in the dispatcher is the only registry. A session that has
+      // launched nothing has no dispatcher, so the view starts empty.
+      const load = (): ReturnType<typeof readRuns> => readRuns(dispatcher?.fleet() ?? []);
+      await showView(ctx, inspectorView(load, stop));
     },
   });
 

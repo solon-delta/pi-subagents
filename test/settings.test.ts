@@ -27,8 +27,7 @@ test("a trusted project adds its own file after the user file", () => {
   ]);
 });
 
-test("the defaults are depth three, concurrency four and thirty minutes", () => {
-  assert.equal(DEFAULTS.maxDepth, 3);
+test("the defaults are concurrency four and thirty minutes", () => {
   assert.equal(DEFAULTS.maxConcurrency, 4);
   assert.equal(DEFAULTS.timeoutMinutes, 30);
   assert.deepEqual(DEFAULTS.agentDirs, []);
@@ -44,7 +43,6 @@ test("a missing file gives the defaults and no warning", () => {
 test("a valid file gives its values", () => {
   const file = settingsWith(
     JSON.stringify({
-      maxDepth: 5,
       maxConcurrency: 1,
       timeoutMinutes: 10,
       agentDirs: ["/extra/agents"],
@@ -54,7 +52,6 @@ test("a valid file gives its values", () => {
   const loaded = loadSettings([file]);
 
   assert.deepEqual(loaded.settings, {
-    maxDepth: 5,
     maxConcurrency: 1,
     timeoutMinutes: 10,
     agentDirs: ["/extra/agents"],
@@ -71,6 +68,13 @@ test("a file that still holds defaultModel loads without a warning", () => {
   assert.equal(loaded.warning, undefined);
 });
 
+test("a stale maxDepth key is ignored without a warning", () => {
+  const loaded = loadSettings([settingsWith(JSON.stringify({ maxDepth: 5 }))]);
+
+  assert.deepEqual(loaded.settings, DEFAULTS);
+  assert.equal(loaded.warning, undefined);
+});
+
 test("an absent key keeps its default", () => {
   const loaded = loadSettings([settingsWith(JSON.stringify({ maxConcurrency: 2 }))]);
 
@@ -79,7 +83,9 @@ test("an absent key keeps its default", () => {
 });
 
 test("an unknown key is ignored and the known keys are kept", () => {
-  const loaded = loadSettings([settingsWith(JSON.stringify({ maxdepth: 5, maxConcurrency: 2 }))]);
+  const loaded = loadSettings([
+    settingsWith(JSON.stringify({ maxconcurreny: 5, maxConcurrency: 2 })),
+  ]);
 
   assert.deepEqual(loaded.settings, { ...DEFAULTS, maxConcurrency: 2 });
   assert.equal(loaded.warning, undefined);
@@ -94,43 +100,43 @@ test("a tilde in an agent directory is expanded", () => {
 });
 
 test("a file that is not JSON warns and gives the defaults", () => {
-  const loaded = loadSettings([settingsWith("{ maxDepth: 5, }")]);
+  const loaded = loadSettings([settingsWith("{ maxConcurrency: 5, }")]);
 
   assert.deepEqual(loaded.settings, DEFAULTS);
   assert.match(loaded.warning ?? "", /pi-subagents\.json/);
 });
 
 test("a wrong value type warns and gives the defaults", () => {
-  const loaded = loadSettings([settingsWith(JSON.stringify({ maxDepth: "three" }))]);
+  const loaded = loadSettings([settingsWith(JSON.stringify({ maxConcurrency: "three" }))]);
 
   assert.deepEqual(loaded.settings, DEFAULTS);
   assert.match(loaded.warning ?? "", /pi-subagents\.json/);
 });
 
 test("the project file overrides the user file, key by key", () => {
-  const user = settingsWith(JSON.stringify({ maxDepth: 5, maxConcurrency: 2 }));
+  const user = settingsWith(JSON.stringify({ timeoutMinutes: 5, maxConcurrency: 2 }));
   const project = settingsWith(JSON.stringify({ maxConcurrency: 1 }));
 
   const loaded = loadSettings([user, project]);
 
-  assert.equal(loaded.settings.maxDepth, 5);
+  assert.equal(loaded.settings.timeoutMinutes, 5);
   assert.equal(loaded.settings.maxConcurrency, 1);
   assert.equal(loaded.warning, undefined);
 });
 
 test("a broken project file warns and keeps the user values", () => {
-  const user = settingsWith(JSON.stringify({ maxDepth: 5 }));
+  const user = settingsWith(JSON.stringify({ timeoutMinutes: 5 }));
   const project = settingsWith("not json");
 
   const loaded = loadSettings([user, project]);
 
-  assert.equal(loaded.settings.maxDepth, 5);
+  assert.equal(loaded.settings.timeoutMinutes, 5);
   assert.match(loaded.warning ?? "", /pi-subagents\.json/);
 });
 
 test("two broken files give one warning that names both", () => {
   const user = settingsWith("not json");
-  const project = settingsWith(JSON.stringify({ maxDepth: "three" }));
+  const project = settingsWith(JSON.stringify({ maxConcurrency: "three" }));
 
   const loaded = loadSettings([user, project]);
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,6 +18,7 @@ import {
   renderAgents,
   renderInspector,
 } from "../src/inspector.ts";
+import type { RunRecord } from "../src/run.ts";
 
 const ESCAPE = "\u001b";
 const DOWN = `${ESCAPE}[B`;
@@ -212,23 +213,11 @@ test("elapsed counts to the end, and to now while the run still works", () => {
 
 test("readRuns gives every record its transcript and its elapsed text", () => {
   const dir = mkdtempSync(join(tmpdir(), "inspector-"));
-  const write = (id: string, queuedAt: string, said: string | undefined): void => {
-    const runDir = join(dir, id);
-    mkdirSync(runDir);
-    const record = {
-      id,
-      agent: "explorer",
-      model: null,
-      depth: 1,
-      removedTools: [],
-      queuedAt,
-      status: "completed",
-    };
-    writeFileSync(join(runDir, "run.json"), JSON.stringify(record));
-    // The session of the child, written by pi itself. A run whose child said
-    // nothing has no session file at all.
+  const write = (id: string, said: string | undefined): void => {
+    // The session of the child, written by pi itself, flat in the runs
+    // directory. A run whose child said nothing has no session file at all.
     if (said === undefined) return;
-    const session = SessionManager.create(runDir, runDir, { id });
+    const session = SessionManager.create(dir, dir, { id });
     session.appendMessage({ role: "user", content: "the task", timestamp: Date.now() });
     session.appendMessage({
       role: "assistant",
@@ -249,10 +238,20 @@ test("readRuns gives every record its transcript and its elapsed text", () => {
     });
   };
 
-  write("bbbb", "2026-01-02T00:00:00.000Z", "done");
-  write("aaaa", "2026-01-01T00:00:00.000Z", undefined);
+  const record = (id: string, startedAt?: string): RunRecord => ({
+    id,
+    agent: "explorer",
+    model: null,
+    dir,
+    queuedAt: `2026-01-01T00:00:0${id}.000Z`,
+    startedAt,
+    status: "completed",
+  });
 
-  const runs = readRuns(dir);
+  write("bbbb", "done");
+  const records = [record("aaaa"), record("bbbb", "2026-01-01T00:00:00.000Z")];
+
+  const runs = readRuns(records);
 
   assert.deepEqual(
     runs.map((found) => found.id),
@@ -265,8 +264,22 @@ test("readRuns gives every record its transcript and its elapsed text", () => {
   assert.equal(runs[1].task, "the task");
 });
 
-test("a missing runs directory gives no run", () => {
-  assert.deepEqual(readRuns(join(tmpdir(), "no-such-runs-directory")), []);
+test("a record whose child left no file gives an empty transcript", () => {
+  const records: RunRecord[] = [
+    {
+      id: "cccc",
+      agent: "explorer",
+      model: null,
+      dir: join(tmpdir(), "no-such-runs-directory"),
+      queuedAt: "2026-01-01T00:00:00.000Z",
+      status: "failed",
+    },
+  ];
+
+  assert.deepEqual(
+    readRuns(records).map((found) => found.transcript),
+    [[]],
+  );
 });
 
 test("the agent list names the tools and the root of every agent", () => {

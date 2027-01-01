@@ -1,12 +1,6 @@
-import type { AgentDefinition } from "./agent-file.ts";
+import { type AgentDefinition } from "./agent-file.ts";
 import { type AgentCatalogue, agentCatalogue } from "./agents.ts";
-import {
-  type ChildNesting,
-  childNesting,
-  inheritedNesting,
-  type Nesting,
-  type ToolSource,
-} from "./nesting.ts";
+import { childToolList, type ToolSource } from "./child-tools.ts";
 import { createRunQueue } from "./queue.ts";
 import { createRun, type Run, type RunRecord, type RunStatus } from "./run.ts";
 import { loadSettings, settingsFiles } from "./settings.ts";
@@ -27,8 +21,8 @@ export interface Host {
   /** True when the user trusts the project, which opens the project settings. */
   projectTrusted: boolean;
   /**
-   * Directory that holds one subdirectory per run, or undefined when the
-   * session keeps no session file. It is read on every launch.
+   * Directory that holds the files of every run of the session, or undefined
+   * when the session keeps no session file. It is read on every launch.
    */
   runsDir(): string | undefined;
   /**
@@ -57,7 +51,7 @@ export interface Host {
 
 export interface Launch {
   id: string;
-  /** Directory with the session file of the child and the record of this run. */
+  /** Directory with the session file of the child and the stderr sidecar. */
   dir: string;
   /**
    * The status of the run at the moment of the launch: "running" when a slot
@@ -79,6 +73,11 @@ export interface Dispatcher {
   /** Kill the child of every live run. The session shutdown handler calls this. */
   stopAll(): void;
   /**
+   * The record of every run of the session, in the order the runs were made.
+   * The map is the only registry, so a restart clears the fleet view.
+   */
+  fleet(): RunRecord[];
+  /**
    * The text that names the agents this process can start, for the system
    * prompt of one turn. The empty text when there is nothing to announce.
    */
@@ -91,7 +90,7 @@ export interface Dispatcher {
  */
 const EPHEMERAL =
   "This pi session is ephemeral and keeps no session file, so a subagent run " +
-  "has nowhere to keep its record and the subagent tool cannot start an agent here.";
+  "has nowhere to keep its files and the subagent tool cannot start an agent here.";
 
 const STOPPED = "The run was stopped before it finished.";
 const SHUTDOWN = "The run was stopped by the end of the pi session.";
@@ -107,30 +106,18 @@ function escapeXml(text: string): string {
  * refuse is left out, so the model never plans a run that cannot happen. The
  * `/subagent-agents` command still shows the user the reason of each one.
  */
-function agentsBlock(
-  catalogue: AgentCatalogue,
-  parent: Nesting,
-  tools: ToolSource[],
-  ephemeral: boolean,
-): string {
+function agentsBlock(catalogue: AgentCatalogue, tools: ToolSource[], ephemeral: boolean): string {
   if (ephemeral) return EPHEMERAL;
-
-  if (parent.depth >= parent.limit) {
-    return (
-      `This process runs at subagent depth ${parent.depth}, which is its limit of ` +
-      `${parent.limit}, so the subagent tool cannot start an agent here.`
-    );
-  }
 
   const lines: string[] = [];
   for (const entry of catalogue.entries()) {
     let agent: AgentDefinition;
-    let nesting: ChildNesting;
+    let granted: string[];
     try {
       // An unusable file throws here, and an agent that this process may not
       // grant throws below. Both are left out of the block.
       agent = catalogue.get(entry.name);
-      nesting = childNesting(parent, agent, tools);
+      granted = childToolList(agent, tools);
     } catch {
       continue;
     }
@@ -142,7 +129,7 @@ function agentsBlock(
       lines.push(`    <description>${escapeXml(agent.description)}</description>`);
     }
     // The effective list, after the live tool list of this session narrowed it.
-    lines.push(`    <tools>${escapeXml(nesting.tools.join(", "))}</tools>`);
+    lines.push(`    <tools>${escapeXml(granted.join(", "))}</tools>`);
     if (agent.skills.length > 0) {
       lines.push(`    <skills>${escapeXml(agent.skills.join(", "))}</skills>`);
     }
@@ -215,9 +202,6 @@ export function createDispatcher(host: Host): Dispatcher {
   const catalogue = agentCatalogue(settings, host.cwd(), host.home);
   // The skill roots are read here too, for the same reason.
   const skills = skillCatalogue(host.cwd(), host.home);
-  // The environment of the process never changes, so the nesting of this
-  // process is read once. Every launch measures itself against it.
-  const parent = inheritedNesting(host.env, settings.maxDepth);
 
   // The queue outlives the parent turn, so a queued run still starts later.
   const queue = createRunQueue(settings.maxConcurrency);
@@ -253,9 +237,8 @@ export function createDispatcher(host: Host): Dispatcher {
       const runsDir = host.runsDir();
       if (runsDir === undefined) throw new Error(EPHEMERAL);
       const agent = catalogue.get(name);
-      // The depth and the tool list both refuse a launch here, before the run
-      // makes a directory.
-      const nesting = childNesting(parent, agent, host.tools());
+      // The tool list refuses a launch here, before the run takes disk.
+      const tools = childToolList(agent, host.tools());
       // A skill name that no root carries fails the launch here too, while
       // nothing is on disk yet.
       const skillsBlock = skills.promptBlock(agent.skills, agent.name);
@@ -263,7 +246,7 @@ export function createDispatcher(host: Host): Dispatcher {
       const run = createRun({
         agent,
         model: chosen.model,
-        nesting,
+        tools,
         skillsBlock,
         task,
         cwd,
@@ -297,17 +280,12 @@ export function createDispatcher(host: Host): Dispatcher {
       const head = queued
         ? `Queued subagent "${agent.name}" as run ${run.id}. It starts when a slot is free.`
         : `Started subagent "${agent.name}" as run ${run.id}.`;
-      // The caller must know that its child is weaker than the agent file says.
-      const narrowed =
-        nesting.removed.length === 0
-          ? ""
-          : ` This process may not grant ${nesting.removed.join(", ")}, so the run does not have that.`;
 
       return {
         id: run.id,
         dir: run.dir,
         status: run.status,
-        text: `${head}${narrowed}${chosen.note} Do not poll for the result.`,
+        text: `${head}${chosen.note} Do not poll for the result.`,
       };
     },
 
@@ -315,10 +293,15 @@ export function createDispatcher(host: Host): Dispatcher {
       return stopRun(runId, STOPPED);
     },
 
+    fleet() {
+      // The map keeps the runs in dispatch order, which is the queue order.
+      return [...runs.values()].map((run) => run.record);
+    },
+
     promptBlock() {
       // The tool list is read again here, as a launch does, because an
       // extension may register a tool after this dispatcher was built.
-      return agentsBlock(catalogue, parent, host.tools(), host.runsDir() === undefined);
+      return agentsBlock(catalogue, host.tools(), host.runsDir() === undefined);
     },
 
     stopAll() {
