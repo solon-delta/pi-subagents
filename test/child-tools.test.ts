@@ -5,14 +5,14 @@ import type { AgentDefinition } from "../src/agent-file.ts";
 import { childToolList } from "../src/child-tools.ts";
 
 const agent: AgentDefinition = {
-  name: "splitter",
+  name: "delegator",
   description: "Splits a task",
   tools: ["read", "bash", "subagent"],
   skills: [],
   model: undefined,
   systemPromptMode: "replace",
   systemPrompt: "You split a task.",
-  file: "/agents/splitter.md",
+  file: "/agents/delegator.md",
 };
 
 /**
@@ -43,7 +43,7 @@ test("an agent file that names the subagent tool fails and names the agent and t
   assert.throws(
     () => childToolList(agent, SESSION_TOOLS),
     (error: Error) => {
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       assert.match(error.message, /subagent/);
       return true;
     },
@@ -54,7 +54,7 @@ test("an agent file that names the stop tool fails too", () => {
   assert.throws(
     () => childToolList({ ...agent, tools: ["read", "subagent_stop"] }, SESSION_TOOLS),
     (error: Error) => {
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       assert.match(error.message, /subagent_stop/);
       return true;
     },
@@ -75,7 +75,7 @@ test("a name that no tool of the session carries fails and names the tool", () =
     () => childToolList({ ...agent, tools: ["read", "webserch"] }, SESSION_TOOLS),
     (error: Error) => {
       assert.match(error.message, /webserch/);
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       return true;
     },
   );
@@ -88,7 +88,7 @@ test("a tool without an extension file fails the launch and names the reason", (
     () => childToolList({ ...agent, tools: ["read", "ask"] }, live),
     (error: Error) => {
       assert.match(error.message, /ask/);
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       assert.match(error.message, /<sdk:ask>/);
       assert.match(error.message, /cannot have it/);
       return true;
@@ -115,7 +115,7 @@ test("a session without read refuses a skill agent and names the agent", () => {
     () => childToolList(reader, [builtIn("bash")]),
     (error: Error) => {
       assert.match(error.message, /read/);
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       return true;
     },
   );

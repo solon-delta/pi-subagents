@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AgentDefinition } from "./agent-file.ts";
-import { CHILD_ENV_UP } from "./child-tools.ts";
+import { CHILD_MARKER_ENV, isSubagentTool } from "./child-tools.ts";
 import { STDERR_SUFFIX } from "./transcript.ts";
 
 /** How long a stopped child may take to end its own work before SIGKILL. */
@@ -27,7 +27,10 @@ export interface RunRecord {
    * active model either, so the child took the pi default.
    */
   model: string | null;
-  /** Directory that holds the files of this run. */
+  /**
+   * The runs directory of the session, the flat directory that holds the
+   * files of every run: the child session file and the stderr sidecar.
+   */
   dir: string;
   /** ISO timestamps. A queued run has no start time and no end time. */
   queuedAt: string;
@@ -52,7 +55,8 @@ export interface RunOptions {
   model: string | undefined;
   /**
    * The tool allowlist of the child. The dispatcher built it from the agent
-   * file, and it never names a subagent tool.
+   * file, and it never names a subagent tool. `childArguments` drops those
+   * names again as a second gate.
    */
   tools: string[];
   /**
@@ -87,7 +91,7 @@ export interface Run {
   id: string;
   /** The record of this run, read by the fleet view of the session. */
   readonly record: RunRecord;
-  /** Directory with the session file and the stderr sidecar of this run. */
+  /** The runs directory: it holds this run's session file and sidecar. */
   dir: string;
   /** The status of the run right now. */
   readonly status: RunStatus;
@@ -146,7 +150,7 @@ function childArguments(options: RunOptions, id: string): string[] {
   const { agent } = options;
   const args = ["--print", "--no-skills", "--session-dir", options.runsDir, "--session-id", id];
 
-  const tools = options.tools.filter((tool) => tool !== "subagent" && tool !== "subagent_stop");
+  const tools = options.tools.filter((tool) => !isSubagentTool(tool));
   if (tools.length === 0) args.push("--no-tools");
   else args.push("--tools", tools.join(","));
 
@@ -282,7 +286,7 @@ export function createRun(options: RunOptions): Run {
       cwd: options.cwd,
       // The child marker tells the copy of this extension that it must
       // register nothing in that process.
-      env: { ...options.env, ...CHILD_ENV_UP },
+      env: { ...options.env, ...CHILD_MARKER_ENV },
       stdio: ["pipe", "pipe", "pipe"],
     });
     child = spawned;

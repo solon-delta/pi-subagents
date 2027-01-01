@@ -8,8 +8,8 @@ import type { AgentDefinition } from "./agent-file.ts";
 export const CHILD_ENV_VAR = "PI_SUBAGENTS_CHILD";
 /** The value the launch gives the variable above. */
 export const CHILD_ENV_VALUE = "1";
-/** The environment the launch adds to every child. */
-export const CHILD_ENV_UP = { [CHILD_ENV_VAR]: CHILD_ENV_VALUE };
+/** The environment the launch adds to every child. See the child marker. */
+export const CHILD_MARKER_ENV = { [CHILD_ENV_VAR]: CHILD_ENV_VALUE };
 
 /** The two tools of this extension. A child may never hold either one. */
 export const SUBAGENT_TOOLS = ["subagent", "subagent_stop"];

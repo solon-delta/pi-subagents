@@ -51,7 +51,10 @@ export interface Host {
 
 export interface Launch {
   id: string;
-  /** Directory with the session file of the child and the stderr sidecar. */
+  /**
+   * The runs directory of the session: it holds the child session file and
+   * the stderr sidecar of this run, flat, next to the other runs.
+   */
   dir: string;
   /**
    * The status of the run at the moment of the launch: "running" when a slot

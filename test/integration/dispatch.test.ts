@@ -283,13 +283,13 @@ test("the fleet holds every run of the session, oldest first", async () => {
 
 test("an agent file that names a subagent tool fails the launch and takes no disk", () => {
   const fake = fakeHost("{}");
-  writeProjectAgent(fake.cwd, "splitter", "tools: [read, subagent]");
+  writeProjectAgent(fake.cwd, "delegator", "tools: [read, subagent]");
   const dispatcher = createDispatcher(fake.host);
 
   assert.throws(
-    () => dispatcher.dispatch("splitter", "Split the work"),
+    () => dispatcher.dispatch("delegator", "Split the work"),
     (error: Error) => {
-      assert.match(error.message, /splitter/);
+      assert.match(error.message, /delegator/);
       assert.match(error.message, /subagent/);
       return true;
     },
@@ -448,13 +448,13 @@ test("an unusable agent file and a refused agent stay out of the prompt block", 
   const fake = fakeHost("{}");
   writeProjectAgent(fake.cwd, "broken", "no colon here");
   writeProjectAgent(fake.cwd, "searcher", "tools: [read, webserch]");
-  writeProjectAgent(fake.cwd, "splitter", "tools: [read, subagent]");
+  writeProjectAgent(fake.cwd, "delegator", "tools: [read, subagent]");
 
   const block = createDispatcher(fake.host).promptBlock();
 
   assert.ok(!block.includes("broken"), block);
   assert.ok(!block.includes("searcher"), block);
-  assert.ok(!block.includes("splitter"), block);
+  assert.ok(!block.includes("delegator"), block);
   assert.ok(block.includes("<name>explorer</name>"));
 });
 
